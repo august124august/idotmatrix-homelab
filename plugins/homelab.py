@@ -2,7 +2,7 @@
 
 Nine apps:
   homelab_status    services up / total from an Uptime Kuma public status page; takes over the panel on an outage
-  homelab_internet  latency of one Kuma monitor, with a sparkline
+  homelab_internet  latency of one Kuma monitor, with a sparkline; optionally the last Speedtest Tracker result
   homelab_host      CPU / RAM / disk / temperature of a server, read from a small JSON file
   homelab_hosts     the same numbers of two servers side by side
   homelab_anomaly   high or unusual load, heat or latency; only in the playlist while something is off
@@ -21,6 +21,7 @@ import json
 import time
 import unicodedata
 from collections import deque
+from datetime import datetime
 from pathlib import Path
 from statistics import median
 from typing import Any
@@ -39,6 +40,7 @@ GREEN, RED, AMBER, BLUE = (0, 220, 90), (255, 30, 30), (255, 150, 0), (40, 150, 
 WHITE, GREY, TRACK = (255, 255, 255), (130, 130, 150), (50, 50, 66)
 DOWN, UP, PENDING, MAINTENANCE = 0, 1, 2, 3
 STALE_AFTER = 120.0  # seconds without fresh data before a screen says so
+SPEED_STALE = 26 * 3600.0  # an older speed test is not worth showing
 SUSTAIN = 180.0  # seconds a value must stay high before it counts as an anomaly
 BASELINE = 3600.0  # "normal" is the median of this many seconds
 BASELINE_MIN = 1200.0  # do not judge "unusual" with less history than this
@@ -308,7 +310,53 @@ class JellyfinProvider(KeyedProvider):
         return out
 
 
-for _cls in (KumaProvider, HostProvider, QbittorrentProvider, JellyfinProvider):  # DeskDot loads plugins before it builds its providers
+def parse_speed(data: Any) -> dict[str, float] | None:
+    """Speedtest Tracker's latest result -> {down, up, at} in Mbit/s; None when that test failed."""
+    d = data.get("data") or {}
+    if d.get("failed") or not d.get("download") or not d.get("upload"):
+        return None
+    at = datetime.fromisoformat(d["created_at"]).timestamp()
+    return {"down": float(d["download"]), "up": float(d["upload"]), "at": at}
+
+
+def speed_text(mbps: float) -> str:
+    """At most 11 pixels wide: 628, then 1.2 (Gbit/s), then 10G."""
+    if mbps < 999.5:
+        return f"{mbps:.0f}"
+    return f"{mbps / 1000:.1f}" if mbps < 9950 else f"{mbps / 1000:.0f}G"
+
+
+class SpeedProvider(Provider[dict[str, float]]):
+    """The last Speedtest Tracker result, from the endpoint it keeps open for dashboards (no API key)."""
+
+    name = "homelab_speed"
+    interval = 300.0
+    retry = 60.0
+
+    def __init__(self, hub: Any) -> None:
+        super().__init__(hub)
+        self.url = ""
+
+    def configure(self, url: str) -> None:
+        url = url.strip().rstrip("/")
+        if url != self.url:
+            self.url, self.value, self.updated = url, None, 0.0
+            self.refresh()
+
+    async def fetch(self) -> dict[str, float]:
+        url = self.url
+        if not url:
+            return {}
+        r = await self.hub.http.get(f"{url}/api/speedtest/latest", headers={"Accept": "application/json"})
+        r.raise_for_status()
+        found = parse_speed(r.json())
+        if url != self.url:
+            raise RuntimeError("settings changed")
+        return found or self.value or {}  # a failed test keeps the last good one, until it is too old
+
+
+# DeskDot loads plugins before it builds its providers
+for _cls in (KumaProvider, HostProvider, QbittorrentProvider, JellyfinProvider, SpeedProvider):
     if _cls.name not in {c.name for c in providers.ALL}:
         providers.ALL = (*providers.ALL, _cls)
 
@@ -329,6 +377,9 @@ class StatusSettings(KumaSettings):
 
 class InternetSettings(KumaSettings):
     monitor: str = Field("Internet", max_length=60, title="Monitor name in Uptime Kuma")
+    speed_url: str = Field(
+        "", max_length=120, title="Speedtest Tracker address", description="Optional: adds download and upload"
+    )
 
 
 class LimitSettings(HomelabSettings):
@@ -441,10 +492,32 @@ class HomelabStatus(KumaApp):
 class HomelabInternet(KumaApp):
     id = "homelab_internet"
     name = "Homelab Internet"
-    description = "Latency of one Uptime Kuma monitor, with its recent history."
+    description = "Latency of one Uptime Kuma monitor, with its recent history and the last speed test."
     icon = "wifi"
     category = "data"
     Settings = InternetSettings
+    uses = ("homelab_kuma", "homelab_speed")
+
+    def on_start(self) -> None:
+        super().on_start()
+        p = lookup(self, "homelab_speed")
+        if p is not None:
+            p.configure(self.settings.speed_url)
+
+    def speed(self) -> dict[str, float] | None:
+        p = lookup(self, "homelab_speed")
+        v = p.value if p is not None and self.settings.speed_url else None
+        return v if v and time.time() - v["at"] < SPEED_STALE else None
+
+    @staticmethod
+    def speeds(f: Frame, y: int, speed: dict[str, float]) -> None:
+        """Download on the left half, upload on the right, each with its triangle."""
+        for x0, key, color, base, tip in ((0, "down", BLUE, 1, 3), (17, "up", AMBER, 2, 1)):
+            text = speed_text(speed[key])
+            x = x0 + (11 - measure(text, "tiny")) // 2
+            f.rect(x, y + base, 3, 2, color)
+            f.set(x + 1, y + tip, color)
+            f.text(x + 4, y, text, WHITE)
 
     def render(self, f: Frame, t: float) -> None:
         ms, tr = self.monitors(), self.tr
@@ -459,7 +532,11 @@ class HomelabInternet(KumaApp):
             f.text_center(14, tr["down"], RED, font="small")
         else:
             f.text_center(9, "--" if m["ping"] is None else f"{m['ping']:.0f}MS", WHITE, font="small")
-            f.sparkline(1, 19, 30, 12, m["history"][-30:], GREEN, fill=scale(GREEN, 0.3))
+            speed = self.speed()
+            y, h = (18, 6) if speed else (19, 12)
+            f.sparkline(1, y, 30, h, m["history"][-30:], GREEN, fill=scale(GREEN, 0.3))
+            if speed:
+                self.speeds(f, 26, speed)
 
 
 class HostApp(App):

@@ -12,7 +12,7 @@ Your homelab status on a 32x32 iDotMatrix Bluetooth panel. A plugin for [DeskDot
 | --- | --- |
 | Homelab Clock | date, time, temperature outside and one dot per service |
 | Homelab Status | services up / total from Uptime Kuma, one dot per service |
-| Homelab Internet | latency of one Kuma monitor and its recent history |
+| Homelab Internet | latency of one Kuma monitor and its recent history; optionally the last download and upload |
 | Homelab Host | CPU, RAM, disk and temperature of a server |
 | Homelab Two Hosts | the same numbers of two servers side by side |
 | Homelab Weather | DeskDot's weather, with the condition in your language |
@@ -46,6 +46,12 @@ A new monitor shows up on its own once you add it to that status page in Uptime 
 that, the count and the alerts still work.
 
 To update, replace `plugins/homelab.py` with the new version and restart DeskDot. Your settings are kept.
+
+### Download and upload speed (optional)
+
+In **Homelab Internet**, set the address of your [Speedtest Tracker](https://github.com/alexjustesen/speedtest-tracker)
+(`http://speedtest.local`). It shows the last result in Mbit/s (`1.2` means 1.2 Gbit/s) and needs no API key. A result
+older than 26 hours is hidden.
 
 ### Downloads and Watching (optional)
 

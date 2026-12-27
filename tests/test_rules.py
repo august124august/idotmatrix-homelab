@@ -1,5 +1,6 @@
 """Anomaly rules, checked against made-up histories. Run with DeskDot's Python: python -m unittest discover tests"""
 
+import asyncio
 import importlib.util
 import sys
 import types
@@ -71,6 +72,39 @@ class PingRules(unittest.TestCase):
     def test_not_slow_enough(self):
         for h in ([14] * 60, [14] * 58 + [180] * 2, [14] * 57 + [40] * 3, [1] * 57 + [30] * 3, [180] * 3):
             self.assertIsNone(homelab.ping_anomaly(h))
+
+
+class SpeedRules(unittest.TestCase):
+    GOOD = {"download": 627.97, "upload": 434.1, "failed": False, "created_at": "2026-01-01T12:00:01.000000-03:00"}
+
+    def fetch(self, body, before=None):
+        """One fetch against a fake server; returns the provider's new value."""
+        seen = []
+
+        async def get(url, headers):
+            seen.append(url)
+            return types.SimpleNamespace(raise_for_status=lambda: None, json=lambda: body)
+
+        p = homelab.SpeedProvider(types.SimpleNamespace(http=types.SimpleNamespace(get=get)))
+        p.configure("http://speedtest.local/ ")
+        p.value = before
+        value = asyncio.run(p.fetch())
+        self.assertEqual(seen, ["http://speedtest.local/api/speedtest/latest"])
+        return value
+
+    def test_good(self):
+        self.assertEqual(self.fetch({"data": self.GOOD}), {"down": 627.97, "up": 434.1, "at": 1767279601.0})
+
+    def test_failed_keeps_the_last_good_one(self):
+        old = {"down": 1.0, "up": 1.0, "at": 0.0}
+        for bad in ({**self.GOOD, "failed": True}, {**self.GOOD, "download": None}, None):
+            self.assertEqual(self.fetch({"data": bad}, old), old)
+            self.assertEqual(self.fetch({"data": bad}), {})
+
+    def test_text_fits(self):
+        for mbps, text in ((0.4, "0"), (627.97, "628"), (999.6, "1.0"), (1234, "1.2"), (9960, "10G"), (25000, "25G")):
+            self.assertEqual(homelab.speed_text(mbps), text)
+            self.assertLessEqual(homelab.measure(text, "tiny"), 11, text)
 
 
 class Texts(unittest.TestCase):
