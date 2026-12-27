@@ -1,0 +1,77 @@
+# Homelab screens for iDotMatrix
+
+[Português](README.pt-BR.md)
+
+Your homelab status on a 32x32 iDotMatrix Bluetooth panel. A plugin for [DeskDot](https://github.com/shivpatel2468/idotmatrix).
+
+![Status, internet, host, one service down, two services down](docs/screens.png)
+
+| Screen | Shows |
+| --- | --- |
+| Homelab Status | services up / total from Uptime Kuma, one dot per service |
+| Homelab Internet | latency of one Kuma monitor and its recent history |
+| Homelab Host | CPU, RAM, disk and temperature of a server |
+
+When a service goes down, the status screen takes over the panel until it is back (the playlist must be running).
+If the data stops arriving, the screens say so within two minutes instead of showing old numbers.
+
+No password or API key is needed. Texts in English or Portuguese.
+
+## You need
+
+- a 32x32 iDotMatrix panel (its Bluetooth name starts with `IDM-`)
+- a Linux machine with Bluetooth near it, running DeskDot (tested with 3.10.3 on Debian 13)
+- Uptime Kuma with a public status page
+
+Close the phone app: DeskDot has to hold the panel's connection.
+
+## Install
+
+1. Install DeskDot by following its own instructions.
+2. Copy `plugins/homelab.py` into DeskDot's `plugins/` folder and restart it.
+3. In the DeskDot studio, open **Homelab Status** and **Homelab Internet** and set the Uptime Kuma address
+   (`http://kuma.local:3001`) and the status page slug (the part after `/status/`).
+4. Add the screens to the playlist and press play.
+
+### Host screen (optional)
+
+It reads a JSON file such as `{"cpu":12,"ram":40,"disk":55,"temp":48}`. Anything can write it.
+To send it from another Linux server over SSH:
+
+1. On the DeskDot machine, create `/var/lib/homelab`, writable by the SSH user.
+2. On the server, copy `scripts/host-metrics.sh` to `/usr/local/bin/`, make it executable and create a key:
+   `ssh-keygen -t ed25519 -N '' -f /root/.ssh/homelab-metrics`
+3. On the DeskDot machine, add the public key to `~/.ssh/authorized_keys` like this, so it can only send the numbers:
+
+   ```text
+   restrict,command="cat > /var/lib/homelab/.host.tmp && mv /var/lib/homelab/.host.tmp /var/lib/homelab/host.json" ssh-ed25519 AAAA... homelab-metrics
+   ```
+
+4. On the server, connect once to accept the host key:
+   `host-metrics.sh | ssh -i /root/.ssh/homelab-metrics user@panel-host`
+5. Edit the disk path and the SSH destination in `systemd/homelab-metrics.service`, copy both unit files to
+   `/etc/systemd/system/` and run `systemctl enable --now homelab-metrics.timer`.
+6. In the studio, set the JSON file of **Homelab Host** to `/var/lib/homelab/host.json`.
+
+For more servers, use one key and one JSON file each, and add **Homelab Host** to the playlist once per server with its
+own file and **Server name**.
+
+## Running DeskDot in a Proxmox VM
+
+- Pass only the Bluetooth USB device of the card to the VM.
+- Use the Debian `generic` cloud image. `genericcloud` has no Bluetooth modules.
+- If the adapter keeps disconnecting, the host is fighting for it. Put `blacklist btusb` in a file in
+  `/etc/modprobe.d/` on the host, run `modprobe -r btusb` and restart the VM. The host then has no USB Bluetooth.
+
+## Security
+
+The DeskDot studio has no login. Keep it on `127.0.0.1` or a network you trust.
+
+## Credits
+
+The panel engine is [DeskDot](https://github.com/shivpatel2468/idotmatrix) (MIT). This is an independent project, not
+affiliated with iDotMatrix, DeskDot or Uptime Kuma.
+
+## Licence
+
+[MIT](LICENSE)

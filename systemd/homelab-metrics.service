@@ -1,0 +1,8 @@
+[Unit]
+Description=Send CPU, RAM, disk and temperature to the panel host
+
+[Service]
+Type=oneshot
+TimeoutStartSec=20
+# change the disk path and the SSH destination
+ExecStart=/bin/sh -c '/usr/local/bin/host-metrics.sh / | ssh -i /root/.ssh/homelab-metrics -o BatchMode=yes -o ConnectTimeout=5 user@panel-host'
