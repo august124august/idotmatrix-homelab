@@ -4,7 +4,7 @@
 
 O estado do seu servidor caseiro numa tela Bluetooth iDotMatrix 32x32. É um plugin para o [DeskDot](https://github.com/shivpatel2468/idotmatrix).
 
-![Relógio, serviços, internet, duas máquinas, uma máquina, clima, downloads, assistindo, um serviço fora, dois serviços fora](docs/screens.png)
+![Relógio, serviços, internet, duas máquinas, uma máquina, clima, downloads, assistindo, internet lenta, servidor quente, um serviço fora, dois serviços fora](docs/screens.png)
 
 | Tela | Mostra |
 | --- | --- |
@@ -14,14 +14,15 @@ O estado do seu servidor caseiro numa tela Bluetooth iDotMatrix 32x32. É um plu
 | Homelab Host | CPU, RAM, disco e temperatura de um servidor |
 | Homelab Two Hosts | os mesmos números de dois servidores lado a lado |
 | Homelab Weather | o clima do DeskDot com a condição no seu idioma |
+| Homelab Anomaly | uso, temperatura ou ping alto ou fora do comum, só enquanto durar |
 | Homelab Downloads | o que o qBittorrent está baixando, velocidade e progresso |
 | Homelab Watching | quem está assistindo no Jellyfin, e o quê |
 
 Quando um serviço cai, a tela de status assume o painel até ele voltar (a playlist precisa estar rodando).
 Se os dados param de chegar, as telas avisam em até dois minutos, em vez de mostrar números velhos.
 
-Downloads e Watching são puladas na playlist quando não há nada para mostrar. Textos em português ou inglês.
-Só essas duas precisam de chave de API.
+Downloads, Watching e Anomaly são puladas na playlist quando não há nada para mostrar. Textos em português ou inglês.
+Só Downloads e Watching precisam de chave de API.
 
 ## Você precisa de
 
@@ -72,6 +73,17 @@ Para enviar de outro servidor Linux por SSH:
 
 Para mais servidores, use uma chave e um JSON para cada um. A **Homelab Two Hosts** mostra dois lado a lado. Também dá
 para colocar a **Homelab Host** na playlist uma vez por servidor, com o arquivo e o nome (**Server name**) dele.
+
+### Anomaly (opcional)
+
+Usa os mesmos dois JSON da **Homelab Two Hosts** e um monitor do Uptime Kuma. Entra na playlist quando:
+
+- CPU, RAM ou temperatura fica acima do limite por 3 minutos, ou o disco passa do limite
+- CPU, RAM ou temperatura fica bem acima da própria última hora por 3 minutos, mesmo abaixo do limite
+- as últimas 3 medições de ping estão pelo menos 3 vezes, e 50 ms, mais lentas que o normal
+
+Temperatura ou disco críticos ficam em vermelho e tomam a tela. O tracinho cinza embaixo da barra é o valor normal.
+O histórico fica na memória, então "acima da última hora" precisa de 20 minutos de dados depois de reiniciar.
 
 ## DeskDot numa VM do Proxmox
 

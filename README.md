@@ -4,7 +4,7 @@
 
 Your homelab status on a 32x32 iDotMatrix Bluetooth panel. A plugin for [DeskDot](https://github.com/shivpatel2468/idotmatrix).
 
-![Clock, status, internet, two hosts, one host, weather, downloads, watching, one service down, two services down](docs/screens.png)
+![Clock, status, internet, two hosts, one host, weather, downloads, watching, slow internet, hot server, one service down, two services down](docs/screens.png)
 
 | Screen | Shows |
 | --- | --- |
@@ -14,14 +14,15 @@ Your homelab status on a 32x32 iDotMatrix Bluetooth panel. A plugin for [DeskDot
 | Homelab Host | CPU, RAM, disk and temperature of a server |
 | Homelab Two Hosts | the same numbers of two servers side by side |
 | Homelab Weather | DeskDot's weather, with the condition in your language |
+| Homelab Anomaly | high or unusual load, heat or latency, only while it lasts |
 | Homelab Downloads | what qBittorrent is downloading, speed and progress |
 | Homelab Watching | who is watching Jellyfin, and what |
 
 When a service goes down, the status screen takes over the panel until it is back (the playlist must be running).
 If the data stops arriving, the screens say so within two minutes instead of showing old numbers.
 
-Downloads and Watching are skipped in the playlist when there is nothing to show. Texts in English or Portuguese.
-Only those two need an API key.
+Downloads, Watching and Anomaly are skipped in the playlist when there is nothing to show. Texts in English or Portuguese.
+Only Downloads and Watching need an API key.
 
 ## You need
 
@@ -71,6 +72,17 @@ To send it from another Linux server over SSH:
 
 For more servers, use one key and one JSON file each. **Homelab Two Hosts** shows two of them side by side. You can also
 add **Homelab Host** to the playlist once per server with its own file and **Server name**.
+
+### Anomaly (optional)
+
+Uses the same two JSON files as **Homelab Two Hosts** and one Uptime Kuma monitor. It shows up in the playlist when:
+
+- CPU, RAM or temperature stays over its limit for 3 minutes, or disk is over its limit
+- CPU, RAM or temperature stays well above its own last hour for 3 minutes, even below the limit
+- the last 3 latency checks are at least 3 times, and 50 ms, slower than normal
+
+Critical temperature or disk turns red and takes over the panel. The small grey mark under the bar is the normal value.
+The history is kept in memory, so "above its last hour" needs 20 minutes of data after a restart.
 
 ## Running DeskDot in a Proxmox VM
 

@@ -1,10 +1,11 @@
 """Homelab screens for DeskDot (iDotMatrix 32x32).
 
-Eight apps:
+Nine apps:
   homelab_status    services up / total from an Uptime Kuma public status page; takes over the panel on an outage
   homelab_internet  latency of one Kuma monitor, with a sparkline
   homelab_host      CPU / RAM / disk / temperature of a server, read from a small JSON file
   homelab_hosts     the same numbers of two servers side by side
+  homelab_anomaly   high or unusual load, heat or latency; only in the playlist while something is off
   homelab_clock     date, time, temperature outside and one dot per service
   homelab_weather   DeskDot's weather screen with translated conditions
   homelab_downloads what qBittorrent is downloading (API key); skipped in the playlist when idle
@@ -19,7 +20,9 @@ import asyncio
 import json
 import time
 import unicodedata
+from collections import deque
 from pathlib import Path
+from statistics import median
 from typing import Any
 from urllib.parse import quote
 
@@ -36,6 +39,10 @@ GREEN, RED, AMBER, BLUE = (0, 220, 90), (255, 30, 30), (255, 150, 0), (40, 150, 
 WHITE, GREY, TRACK = (255, 255, 255), (130, 130, 150), (50, 50, 66)
 DOWN, UP, PENDING, MAINTENANCE = 0, 1, 2, 3
 STALE_AFTER = 120.0  # seconds without fresh data before a screen says so
+SUSTAIN = 180.0  # seconds a value must stay high before it counts as an anomaly
+BASELINE = 3600.0  # "normal" is the median of this many seconds
+BASELINE_MIN = 1200.0  # do not judge "unusual" with less history than this
+UNUSUAL = {"cpu": 40, "ram": 25, "temp": 15}  # this far above normal is unusual, even below the limits
 
 TEXT = {
     "en": {
@@ -80,7 +87,7 @@ def parse_kuma(page: dict[str, Any], beats: dict[str, Any]) -> list[dict[str, An
                     "name": plain(m["name"]),
                     "status": hb[-1]["status"] if hb else PENDING,
                     "ping": hb[-1].get("ping") if hb else None,
-                    "history": [b["ping"] for b in hb[-40:] if b.get("ping") is not None],
+                    "history": [b["ping"] for b in hb[-60:] if b.get("ping") is not None],
                 }
             )
     return out
@@ -137,6 +144,7 @@ class HostProvider(Provider[dict[str, dict[str, Any]]]):
     def __init__(self, hub: Any) -> None:
         super().__init__(hub)
         self.wanted: set[str] = set()
+        self.history: dict[str, deque[dict[str, Any]]] = {}
 
     def want(self, path: str) -> None:
         if path and path not in self.wanted:
@@ -158,7 +166,49 @@ class HostProvider(Provider[dict[str, dict[str, Any]]]):
             d = await asyncio.to_thread(self._read, path)
             if d is not None:
                 out[path] = d
+                past = self.history.setdefault(path, deque(maxlen=1000))
+                if not past or past[-1]["_at"] != d["_at"]:
+                    past.append(d)
         return out
+
+
+def host_anomalies(past: list[dict[str, Any]], now: float, s: Any) -> list[dict[str, Any]]:
+    """What is off in one server's history: [{key, value, normal, red}].
+
+    CPU, RAM and temperature must stay high for SUSTAIN seconds; the value shown is the lowest of that time.
+    "High" is over the limit in the settings, or UNUSUAL points over the median of the last BASELINE seconds.
+    """
+    if not past or now - past[-1]["_at"] > STALE_AFTER:
+        return []
+    out = []
+    start = past[-1]["_at"] - SUSTAIN
+    for key in ("temp", "disk", "cpu", "ram"):
+        series = [(d["_at"], d[key]) for d in past if isinstance(d.get(key), (int, float))]
+        if not series or series[-1][0] != past[-1]["_at"]:
+            continue
+        warn, crit = (s.temp_warn, s.temp_crit) if key == "temp" else (s.warn, s.crit)
+        older = [(at, v) for at, v in series if start - BASELINE <= at < start]
+        normal = median(v for _, v in older) if older and start - older[0][0] >= BASELINE_MIN else None
+        if key == "disk":  # moves slowly: no need to wait
+            low = series[-1][1]
+        elif series[0][0] > start:  # not enough history yet
+            continue
+        else:
+            low = min(v for at, v in series if at >= start)
+        unusual = key in UNUSUAL and normal is not None and low >= normal + UNUSUAL[key]
+        if low >= warn or unusual:
+            out.append({"key": key, "value": low, "normal": normal, "red": key in ("temp", "disk") and low >= crit})
+    return out
+
+
+def ping_anomaly(history: list[float]) -> dict[str, Any] | None:
+    """The last 3 checks against the ones before: at least 3x and 50 ms slower than normal."""
+    if len(history) < 15:
+        return None
+    normal, recent = median(history[:-3]), min(history[-3:])
+    if recent < max(3 * normal, normal + 50):
+        return None
+    return {"key": "ping", "value": recent, "normal": normal, "red": False}
 
 
 class KeyedProvider(Provider[dict[str, Any]]):
@@ -503,6 +553,88 @@ class HomelabClock(KumaApp):
             self.dots(f, ms)
         elif self.settings.url:
             f.hline(8, 28, 16, AMBER)  # no news from Uptime Kuma
+
+
+class AnomalySettings(HostsSettings):
+    url: str = Field("", max_length=120, title="Uptime Kuma address", description="Empty = do not watch latency")
+    slug: str = Field("default", max_length=60, title="Status page slug", description="the part after /status/")
+    monitor: str = Field("Internet", max_length=60, title="Monitor name in Uptime Kuma")
+
+
+@register
+class HomelabAnomaly(KumaApp, HostApp):
+    id = "homelab_anomaly"
+    name = "Homelab Anomaly"
+    description = "High or unusual load, heat or latency. Skipped in the playlist while all is normal."
+    icon = "triangle-alert"
+    category = "data"
+    uses = ("homelab_kuma", "homelab_hostfile")
+    fps = 2.0
+    Settings = AnomalySettings
+    seconds = 6  # per item
+
+    def on_start(self) -> None:
+        KumaApp.on_start(self)
+        HostApp.on_start(self)
+
+    def paths(self) -> list[str]:
+        return [self.settings.path, self.settings.path2]
+
+    def found(self) -> list[dict[str, Any]]:
+        now, cache = time.time(), getattr(self, "_cache", None)
+        if cache is None or not 0 <= now - cache[0] < 2:
+            cache = self._cache = (now, self._find(now))
+        return cache[1]
+
+    def _find(self, now: float) -> list[dict[str, Any]]:
+        s, out = self.settings, []
+        p = lookup(self, "homelab_hostfile")
+        for title, path in ((s.title, s.path), (s.title2, s.path2)):
+            past = list(p.history.get(path, ())) if p is not None else []
+            out += [{**a, "host": plain(title)} for a in host_anomalies(past, now, s)]
+        m = next((m for m in self.monitors() or [] if m["name"] == plain(s.monitor)), None)
+        if m is not None and m["status"] == UP:  # an outage belongs to Homelab Status
+            slow = ping_anomaly(m["history"])
+            if slow:
+                out.append(slow)
+        return sorted(out, key=lambda a: not a["red"])
+
+    def on_settings(self) -> None:
+        self._cache = None
+        self.on_start()
+
+    def watches_focus(self) -> bool:
+        self.on_start()
+        return True  # keeps the history growing while other screens are shown
+
+    def relevant(self) -> bool:
+        return bool(self.found())
+
+    def wants_focus(self) -> bool:
+        return any(a["red"] for a in self.found())
+
+    def render(self, f: Frame, t: float) -> None:
+        found, tr = self.found(), self.tr
+        if not found:
+            f.text_center(1, tr["warn"], BLUE)
+            f.text_center(14, tr["ok"], GREEN)
+            return
+        reds = [a for a in found if a["red"]]
+        shown = reds or found  # while it holds the panel, only what is critical
+        a = shown[int(t // self.seconds) % len(shown)]
+        color, v = RED if a["red"] else AMBER, a["value"]
+        f.text_center(1, tr["warn"], color)
+        if a["key"] == "ping":
+            name, text, full = tr["net"], f"{v:.0f}MS", max(200.0, v)
+        else:
+            label = {"disk": tr["disk"], "temp": "TEMP"}.get(a["key"], a["key"].upper())
+            name, full = f"{a['host']} {label}", 100.0
+            text = f"{v:.0f}" + ("°C" if a["key"] == "temp" else "%")
+        f.text_center(9, name, WHITE)
+        f.text_center(16, text, color, font="small" if measure(text, "small") <= 32 else "tiny")
+        f.bar(1, 26, 30, 2, v / full, color, track=TRACK)
+        if a["normal"] is not None:  # where it usually is
+            f.vline(1 + round(29 * min(1.0, a["normal"] / full)), 29, 2, GREY)
 
 
 class TranslatedWeatherSettings(WeatherSettings):
