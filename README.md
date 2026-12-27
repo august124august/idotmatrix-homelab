@@ -4,18 +4,21 @@
 
 Your homelab status on a 32x32 iDotMatrix Bluetooth panel. A plugin for [DeskDot](https://github.com/shivpatel2468/idotmatrix).
 
-![Status, internet, host, one service down, two services down](docs/screens.png)
+![Status, internet, host, downloads, watching, one service down, two services down](docs/screens.png)
 
 | Screen | Shows |
 | --- | --- |
 | Homelab Status | services up / total from Uptime Kuma, one dot per service |
 | Homelab Internet | latency of one Kuma monitor and its recent history |
 | Homelab Host | CPU, RAM, disk and temperature of a server |
+| Homelab Downloads | what qBittorrent is downloading, speed and progress |
+| Homelab Watching | who is watching Jellyfin, and what |
 
 When a service goes down, the status screen takes over the panel until it is back (the playlist must be running).
 If the data stops arriving, the screens say so within two minutes instead of showing old numbers.
 
-No password or API key is needed. Texts in English or Portuguese.
+Downloads and Watching are skipped in the playlist when there is nothing to show. Texts in English or Portuguese.
+Only those two need an API key.
 
 ## You need
 
@@ -32,6 +35,16 @@ Close the phone app: DeskDot has to hold the panel's connection.
 3. In the DeskDot studio, open **Homelab Status** and **Homelab Internet** and set the Uptime Kuma address
    (`http://kuma.local:3001`) and the status page slug (the part after `/status/`).
 4. Add the screens to the playlist and press play.
+
+### Downloads and Watching (optional)
+
+Set the address and the API key of each one in the studio:
+
+- **Homelab Downloads**: needs qBittorrent 5.2 or newer, which has API keys in the Web UI options.
+- **Homelab Watching**: create the key in Jellyfin under Dashboard > API Keys.
+
+DeskDot stores the keys in plain text in its `data/state.json` and masks them in the studio. Both keys give full
+control of their service, so keep the DeskDot machine private.
 
 ### Host screen (optional)
 

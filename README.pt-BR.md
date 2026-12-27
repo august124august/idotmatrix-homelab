@@ -4,18 +4,21 @@
 
 O estado do seu servidor caseiro numa tela Bluetooth iDotMatrix 32x32. É um plugin para o [DeskDot](https://github.com/shivpatel2468/idotmatrix).
 
-![Serviços, internet, máquina, um serviço fora, dois serviços fora](docs/screens.png)
+![Serviços, internet, máquina, downloads, assistindo, um serviço fora, dois serviços fora](docs/screens.png)
 
 | Tela | Mostra |
 | --- | --- |
 | Homelab Status | serviços no ar / total, do Uptime Kuma, com um ponto por serviço |
 | Homelab Internet | ping de um monitor do Kuma e o histórico recente |
 | Homelab Host | CPU, RAM, disco e temperatura de um servidor |
+| Homelab Downloads | o que o qBittorrent está baixando, velocidade e progresso |
+| Homelab Watching | quem está assistindo no Jellyfin, e o quê |
 
 Quando um serviço cai, a tela de status assume o painel até ele voltar (a playlist precisa estar rodando).
 Se os dados param de chegar, as telas avisam em até dois minutos, em vez de mostrar números velhos.
 
-Não precisa de senha nem chave de API. Textos em português ou inglês.
+Downloads e Watching são puladas na playlist quando não há nada para mostrar. Textos em português ou inglês.
+Só essas duas precisam de chave de API.
 
 ## Você precisa de
 
@@ -32,6 +35,16 @@ Feche o app do celular: quem precisa ficar conectado à tela é o DeskDot.
 3. No painel do DeskDot, abra **Homelab Status** e **Homelab Internet** e preencha o endereço do Uptime Kuma
    (`http://kuma.local:3001`), o slug da página (a parte depois de `/status/`) e o idioma.
 4. Coloque as telas na playlist e dê play.
+
+### Downloads e Watching (opcional)
+
+Preencha no painel o endereço e a chave de API de cada uma:
+
+- **Homelab Downloads**: precisa do qBittorrent 5.2 ou mais novo, que tem chave de API nas opções da interface web.
+- **Homelab Watching**: crie a chave no Jellyfin, em Painel > Chaves de API.
+
+O DeskDot guarda as chaves em texto puro no `data/state.json` e as esconde no painel. As duas dão controle total do
+serviço, então deixe a máquina do DeskDot protegida.
 
 ### Tela da máquina (opcional)
 

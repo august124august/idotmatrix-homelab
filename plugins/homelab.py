@@ -1,11 +1,13 @@
 """Homelab screens for DeskDot (iDotMatrix 32x32).
 
-Three apps:
+Five apps:
   homelab_status    services up / total from an Uptime Kuma public status page; takes over the panel on an outage
   homelab_internet  latency of one Kuma monitor, with a sparkline
   homelab_host      CPU / RAM / disk / temperature of a server, read from a small JSON file
+  homelab_downloads what qBittorrent is downloading (API key); skipped in the playlist when idle
+  homelab_watching  who is watching Jellyfin (API key); skipped in the playlist when nobody is
 
-No password or API key is needed. Copy this file to DeskDot's `plugins/` folder and restart it.
+Copy this file to DeskDot's `plugins/` folder and restart it.
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ from pydantic import Field
 
 from deskdot import providers
 from deskdot.engine import App, AppSettings, Choice, register
-from deskdot.gfx import Frame, scale
+from deskdot.gfx import Frame, draw_marquee, scale
 from deskdot.gfx.font import measure
 from deskdot.providers.base import Provider
 
@@ -33,11 +35,11 @@ STALE_AFTER = 120.0  # seconds without fresh data before a screen says so
 
 TEXT = {
     "en": {
-        "services": "SERVER", "ok": "ALL OK", "down": "DOWN", "many": "DOWN", "net": "INTERNET",
+        "services": "SERVER", "ok": "ALL OK", "down": "DOWN", "many": "DOWN", "idle": "IDLE", "key": "SET KEY", "badkey": "BAD KEY", "downloads": "DOWNLOAD", "watching": "WATCHING", "net": "INTERNET",
         "nodata": "NO DATA", "setup": "SET URL", "disk": "DSK", "warn": "CHECK", "missing": "NOT FND",
     },
     "pt": {
-        "services": "SERVIDOR", "ok": "TUDO OK", "down": "CAIU", "many": "FORA", "net": "INTERNET",
+        "services": "SERVIDOR", "ok": "TUDO OK", "down": "CAIU", "many": "FORA", "idle": "NADA", "key": "S/ CHAVE", "badkey": "CHAVE X", "downloads": "BAIXANDO", "watching": "VENDO", "net": "INTERNET",
         "nodata": "S/ DADO", "setup": "POR URL", "disk": "HD", "warn": "ATENCAO", "missing": "NAO TEM",
     },
 }  # fmt: skip
@@ -145,7 +147,85 @@ class HostProvider(Provider[dict[str, dict[str, Any]]]):
         return out
 
 
-for _cls in (KumaProvider, HostProvider):  # DeskDot loads plugins before it builds its providers
+class KeyedProvider(Provider[dict[str, Any]]):
+    """One JSON endpoint behind an API key. The key only travels in a header, never in the URL or the log."""
+
+    path: str
+    scheme: str
+    retry = 30.0
+
+    def __init__(self, hub: Any) -> None:
+        super().__init__(hub)
+        self.target = ("", "")
+
+    def configure(self, url: str, key: str) -> None:
+        target = (url.strip().rstrip("/"), key.strip())
+        if target != self.target:
+            self.target, self.value, self.updated = target, None, 0.0
+            self.refresh()
+
+    def parse(self, data: Any) -> list[dict[str, Any]]:
+        raise NotImplementedError
+
+    async def fetch(self) -> dict[str, Any]:
+        target = url, key = self.target
+        if not url or not key:
+            return {"state": "unset", "items": []}
+        r = await self.hub.http.get(url + self.path, headers={"Authorization": self.scheme.format(key)})
+        if r.status_code in (401, 403):
+            return {"state": "auth", "items": []}
+        r.raise_for_status()
+        items = self.parse(r.json())
+        if target != self.target:
+            raise RuntimeError("settings changed")
+        return {"state": "ok", "items": items}
+
+
+class QbittorrentProvider(KeyedProvider):
+    name = "homelab_qbittorrent"
+    interval = 5.0
+    path = "/api/v2/torrents/info?filter=downloading"
+    scheme = "Bearer {}"
+    STATES = ("downloading", "forcedDL", "stalledDL", "metaDL", "forcedMetaDL")
+
+    def parse(self, data: Any) -> list[dict[str, Any]]:
+        out = [
+            {
+                "name": plain(t.get("name") or "?").replace(".", " ").replace("_", " ")[:60],
+                "progress": float(t.get("progress") or 0),
+                "speed": int(t.get("dlspeed") or 0),
+            }
+            for t in data
+            if t.get("state") in self.STATES
+        ]
+        return sorted(out, key=lambda d: -d["speed"])
+
+
+class JellyfinProvider(KeyedProvider):
+    name = "homelab_jellyfin"
+    interval = 15.0
+    path = "/Sessions?activeWithinSeconds=960"
+    scheme = 'MediaBrowser Token="{}"'
+
+    def parse(self, data: Any) -> list[dict[str, Any]]:
+        out = []
+        for x in data:
+            item, play = x.get("NowPlayingItem"), x.get("PlayState") or {}
+            if not item:
+                continue
+            total, pos = item.get("RunTimeTicks"), play.get("PositionTicks")
+            out.append(
+                {
+                    "name": plain(item.get("SeriesName") or item.get("Name") or "?")[:60],
+                    "user": plain(x.get("UserName") or "?")[:12],
+                    "paused": bool(play.get("IsPaused")),
+                    "progress": pos / total if pos and total else 0.0,
+                }
+            )
+        return out
+
+
+for _cls in (KumaProvider, HostProvider, QbittorrentProvider, JellyfinProvider):  # DeskDot loads plugins before it builds its providers
     if _cls.name not in {c.name for c in providers.ALL}:
         providers.ALL = (*providers.ALL, _cls)
 
@@ -338,3 +418,107 @@ class HomelabHost(App):
             f.text_right(31, y, f"{v:.0f}", color if title else WHITE)
             if not title:
                 f.bar(0, y + 6, 32, 1, v / 100, color, track=TRACK)
+
+
+def short_speed(bps: float) -> str:
+    for unit, k in (("G", 1e9), ("M", 1e6), ("K", 1e3)):
+        if bps >= k:
+            v = bps / k
+            return f"{v:.0f}{unit}B/S" if v >= 10 else f"{v:.1f}{unit}B/S"
+    return "0KB/S"
+
+
+def secret(title: str, description: str) -> Any:
+    extra = {"format": "password", "writeOnly": True}
+    return Field("", max_length=80, title=title, description=description, json_schema_extra=extra)
+
+
+class DownloadsSettings(HomelabSettings):
+    url: str = Field("", max_length=80, title="qBittorrent address", description="e.g. http://qbit.local:8080")
+    key: str = secret("API key", "qBittorrent 5.2 or newer: Options > Web UI > API key")
+
+
+class WatchingSettings(HomelabSettings):
+    url: str = Field("", max_length=80, title="Jellyfin address", description="e.g. http://jellyfin.local:8096")
+    key: str = secret("API key", "Jellyfin: Dashboard > API Keys")
+
+
+class KeyedApp(App):
+    """Shows one item at a time; the playlist skips it while there is nothing to show."""
+
+    source = ""
+    heading = ""
+    fps = 8.0
+    seconds = 8  # per item
+
+    def on_start(self) -> None:
+        p = lookup(self, self.source)
+        if p is not None:
+            p.configure(self.settings.url, self.settings.key)
+
+    def on_settings(self) -> None:
+        self.on_start()
+
+    def _value(self) -> dict[str, Any] | None:
+        p = lookup(self, self.source)
+        return p.value if p is not None and p.age <= STALE_AFTER else None
+
+    def watches_focus(self) -> bool:
+        self.on_start()
+        return True  # keeps the data fresh, so relevant() is right when the playlist gets here
+
+    def relevant(self) -> bool:
+        return bool((self._value() or {}).get("items"))
+
+    def render(self, f: Frame, t: float) -> None:
+        tr, v = TEXT[self.settings.lang], self._value()
+        f.text_center(1, tr[self.heading], BLUE)
+        if v is None or v["state"] != "ok":
+            state = v["state"] if v else "nodata"
+            f.text_center(14, tr[{"unset": "key", "auth": "badkey"}.get(state, "nodata")], AMBER)
+        elif not v["items"]:
+            f.text_center(14, tr["idle"], GREY)
+        else:
+            items = v["items"]
+            self.item(f, t % self.seconds, items[int(t // self.seconds) % len(items)], items)
+
+    def item(self, f: Frame, t: float, it: dict[str, Any], items: list[dict[str, Any]]) -> None:
+        raise NotImplementedError
+
+
+@register
+class HomelabDownloads(KeyedApp):
+    id = "homelab_downloads"
+    name = "Homelab Downloads"
+    description = "What qBittorrent is downloading: name, total speed and progress."
+    icon = "download"
+    category = "data"
+    uses = ("homelab_qbittorrent",)
+    source = "homelab_qbittorrent"
+    heading = "downloads"
+    Settings = DownloadsSettings
+
+    def item(self, f: Frame, t: float, it: dict[str, Any], items: list[dict[str, Any]]) -> None:
+        draw_marquee(f, it["name"], t, 1, 9, 30, WHITE, speed=8.0)
+        f.text_center(17, short_speed(sum(i["speed"] for i in items)), GREEN)
+        f.text(1, 25, f"{it['progress'] * 100:.0f}%", GREY)
+        f.bar(18, 26, 13, 3, it["progress"], GREEN if it["speed"] else AMBER, track=TRACK)
+
+
+@register
+class HomelabWatching(KeyedApp):
+    id = "homelab_watching"
+    name = "Homelab Watching"
+    description = "Who is watching Jellyfin right now, and what."
+    icon = "clapperboard"
+    category = "media"
+    uses = ("homelab_jellyfin",)
+    source = "homelab_jellyfin"
+    heading = "watching"
+    Settings = WatchingSettings
+
+    def item(self, f: Frame, t: float, it: dict[str, Any], items: list[dict[str, Any]]) -> None:
+        color = AMBER if it["paused"] else GREEN
+        draw_marquee(f, it["name"], t, 1, 9, 30, WHITE, speed=8.0)
+        draw_marquee(f, it["user"], t, 1, 17, 30, color, speed=8.0)
+        f.bar(1, 26, 30, 3, it["progress"], color, track=TRACK)
