@@ -1,16 +1,14 @@
-"""Anomaly rules, checked against made-up histories. Run with DeskDot's Python: python -m unittest discover tests"""
+"""The rules behind the screens, checked against made-up readings."""
 
 import asyncio
-import importlib.util
-import sys
+import json
+import os
+import tempfile
 import types
 import unittest
 from pathlib import Path
 
-spec = importlib.util.spec_from_file_location("homelab", Path(__file__).parents[1] / "plugins" / "homelab.py")
-homelab = importlib.util.module_from_spec(spec)
-sys.modules["homelab"] = homelab
-spec.loader.exec_module(homelab)
+from plugin import homelab
 
 NOW = 1_000_000.0
 LIMITS = types.SimpleNamespace(warn=80, crit=92, temp_warn=75, temp_crit=88)
@@ -53,9 +51,7 @@ class HostRules(unittest.TestCase):
         self.check(history(70, cpu=50))
 
     def test_critical_is_red_and_first(self):
-        self.check(
-            history(70, 8, {"cpu": 95, "temp": 90, "disk": 93}), ("temp", True), ("disk", True), ("cpu", False)
-        )
+        self.check(history(70, 8, {"cpu": 95, "temp": 90, "disk": 93}), ("temp", True), ("disk", True), ("cpu", False))
 
     def test_disk_does_not_wait(self):
         self.check(history(1, disk=85), ("disk", False))
@@ -107,8 +103,22 @@ class SpeedRules(unittest.TestCase):
             self.assertLessEqual(homelab.measure(text, "tiny"), 11, text)
 
 
+class HostFiles(unittest.TestCase):
+    def test_reads_only_what_makes_sense(self):
+        read = homelab.HostProvider._read
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "host.json")
+            self.assertIsNone(read(str(path)))
+            for text in ("", '{"cpu": 1', "[1, 2]", "null"):
+                path.write_text(text)
+                self.assertIsNone(read(str(path)), text)
+            path.write_text(json.dumps(CALM))
+            os.utime(path, (NOW, NOW))
+            self.assertEqual(read(str(path)), {**CALM, "_at": NOW})
+
+
 class DiskRules(unittest.TestCase):
-    HD = {"type": "HD", "ok": True, "life": None, "bad": 6, "new": 0, "spin": 10, "events": 0, "pending": 0, "offline": 0}
+    HD = {"type": "HD", "ok": True, "life": None, "bad": 6, "new": 0, "spin": 10, "events": 0, "pending": 0}
     SSD = {**HD, "type": "SSD", "life": 98, "bad": 0, "spin": 0}
 
     def check(self, disk, health, color, **change):
