@@ -26,6 +26,7 @@ for d in $(lsblk -dnro NAME,TYPE,TRAN | awk '$2=="disk" && $3!="usb" && $1 ~ /^(
       if (name[177] ~ /Wear/ && !(160 in r)) pick(v[177])     # Samsung
       printf "%s %s %d %d %d %d %d", ok == "" ? "null" : ok, life == "" ? "null" : life, r[5], r[10], r[196], r[197], r[198]
     }')
+  # shellcheck disable=SC2086 # one word for each number
   set -- $R
   [ "$T" = HD ] && set -- "$1" null "$3" "$4" "$5" "$6" "$7"
   F="$KNOWN/$ID"
