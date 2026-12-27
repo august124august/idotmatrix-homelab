@@ -8,15 +8,20 @@ from PIL import Image
 
 from deskdot.engine.app import REGISTRY
 from scenes import (
+    ADS,
     ALL_UP,
+    BACKUPS,
     CALM,
     COLUMNS,
     DISKS,
     DOWN,
     FAST,
+    GUARD,
     JELLY,
     KUMA,
+    LATE,
     MOVIE,
+    NEWS,
     QBIT,
     SCENES,
     SHEET,
@@ -31,6 +36,7 @@ from scenes import (
     jellyfin,
     kuma,
     lately,
+    library,
     picture,
     qbittorrent,
     sheet,
@@ -53,7 +59,7 @@ class Pictures(unittest.TestCase):
     def test_every_screen_has_scenes(self):
         ours = {i for i in REGISTRY if i.startswith("homelab_")}
         self.assertEqual({app for _, app, _ in SCENES.values()}, ours)
-        self.assertEqual(len(ours), 10)
+        self.assertEqual(len(ours), 13)
 
 
 class Playlist(unittest.TestCase):
@@ -78,6 +84,14 @@ class Playlist(unittest.TestCase):
         self.check("homelab_disks", files=WORSE_DISKS, takeover=False, **TWO)
         self.check("homelab_disks", files=WORSE_DISKS, silent=121, **TWO)
 
+    def test_backups(self):
+        self.check("homelab_backups", files=BACKUPS, takeover=True, **TWO)
+        self.check("homelab_backups", files=BACKUPS, takeover=True, days=2, focus=True, **TWO)
+        self.check("homelab_backups", files=LATE, takeover=True, focus=True, **TWO)
+        self.check("homelab_backups", files=LATE, **TWO)
+        self.check("homelab_backups", files=LATE, takeover=True, silent=121, **TWO)
+        self.check("homelab_backups", files=DISKS, takeover=True, **TWO)
+
     def test_anomaly(self):
         hot, setup = {**CALM, "b": lately(temp=91)}, {**KUMA, **TWO}
         self.check("homelab_anomaly", web=FAST, files=CALM, relevant=False, **setup)
@@ -87,21 +101,44 @@ class Playlist(unittest.TestCase):
         # an outage belongs to Homelab Status
         self.check("homelab_anomaly", web=kuma(("Internet", DOWN, [14] * 40 + [900] * 3)), relevant=False, **setup)
 
-    def test_downloads_and_watching(self):
+    def test_lists(self):
         for app, web, idle, setup in (
+            ("homelab_library", NEWS, library((None, "Old", 9)), JELLY),
             ("homelab_downloads", TORRENTS, qbittorrent(), QBIT),
             ("homelab_watching", MOVIE, jellyfin(), JELLY),
         ):
             self.check(app, web=web, **setup)
             self.check(app, web=idle, relevant=False, **setup)
-            self.check(app, web=web, silent=121, relevant=False, **setup)
+            self.check(app, web=web, silent=1501, relevant=False, **setup)
             for error in (401, 500):
                 self.check(app, web=failing(web, error), relevant=False, **setup)
 
+    def test_adguard_is_never_skipped(self):
+        self.check("homelab_adguard", web=ADS, **GUARD)
+        self.check("homelab_adguard", web=failing(ADS, 500), **GUARD)
+
+    def test_new_media_groups_the_episodes(self):
+        new = [
+            ("Show", "1", 1),
+            (None, "Show", 2),
+            ("Show", "2", 3),
+            ("Show", "3", 8),
+            *((None, f"F{i}", 4) for i in range(9)),
+        ]
+        found = Screen("homelab_library", web=library(*new), **JELLY).ask("items")
+        self.assertEqual(
+            [(x["name"], x["episode"], x["count"]) for x in found[:3]],
+            [("SHOW", True, 2), ("SHOW", False, 1), ("F0", False, 1)],
+        )
+        self.assertEqual(len(found), 5)
+
     def test_data_keeps_coming_while_another_screen_is_shown(self):
         watching = {i for i in REGISTRY if i.startswith("homelab_") and Screen(i).ask("watches_focus")}
-        self.assertEqual(watching, {f"homelab_{i}" for i in ("status", "disks", "anomaly", "downloads", "watching")})
-        for app in ("homelab_status", "homelab_disks"):
+        self.assertEqual(
+            watching,
+            {f"homelab_{i}" for i in ("status", "disks", "anomaly", "downloads", "watching", "library", "adguard")},
+        )
+        for app in ("homelab_status", "homelab_disks", "homelab_backups"):
             self.assertFalse(Screen(app, takeover=False).ask("watches_focus"))
 
 
@@ -120,6 +157,8 @@ class Settings(unittest.TestCase):
         for app, setup, header in (
             ("homelab_downloads", QBIT, "Bearer secret"),
             ("homelab_watching", JELLY, 'MediaBrowser Token="secret"'),
+            ("homelab_library", JELLY, 'MediaBrowser Token="secret"'),
+            ("homelab_adguard", GUARD, "Basic bWU6c2VjcmV0"),
         ):
             sent = []
 
@@ -128,10 +167,20 @@ class Settings(unittest.TestCase):
                 raise TimeoutError
 
             with patch.object(Screen, "_get", staticmethod(get)), self.assertRaises(TimeoutError):
-                Screen(app, **{**setup, "key": "secret"})
+                Screen(app, **{**setup, "password" if app == "homelab_adguard" else "key": "secret"})
             [(url, headers)] = sent
             self.assertNotIn("secret", url)
             self.assertEqual(headers, {"Authorization": header})
+
+    def test_a_wrong_password_is_not_insisted_on(self):
+        for web, wait in ((ADS, 60), (failing(ADS, 401), 3600), (failing(ADS, 500), 60)):
+            s = Screen("homelab_adguard", web=web, **GUARD)
+            self.assertEqual(s.providers["homelab_adguard"].next_interval(), wait)
+
+    def test_secrets_are_masked(self):
+        for name in (i for i in REGISTRY if i.startswith("homelab_")):
+            for field, schema in REGISTRY[name].Settings.model_json_schema()["properties"].items():
+                self.assertEqual(schema.get("format") == "password", field in ("key", "password"), (name, field))
 
     def test_bare_preview(self):
         """DeskDot draws its library without our providers."""

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from base64 import b64encode
 from collections import deque
 from datetime import datetime
 from pathlib import Path
@@ -152,10 +153,13 @@ class KeyedProvider(AddressProvider):
     def parse(self, data: Any) -> list[dict[str, Any]]:
         raise NotImplementedError
 
+    def authorization(self, key: str) -> str:
+        return self.scheme.format(key)
+
     async def fetch(self) -> dict[str, Any]:
         if not all(self.target):
             return {"state": "unset", "items": []}
-        r = await self.get(self.path, {"Authorization": self.scheme.format(self.target[1])})
+        r = await self.get(self.path, {"Authorization": self.authorization(self.target[1])})
         if r.status_code in (401, 403):
             return {"state": "auth", "items": []}
         r.raise_for_status()
@@ -206,6 +210,47 @@ class JellyfinProvider(KeyedProvider):
         return out
 
 
+class LibraryProvider(KeyedProvider):
+    """The newest films and episodes in Jellyfin."""
+
+    name = "homelab_library"
+    interval = 600.0
+    path = (
+        "/Items?recursive=true&includeItemTypes=Movie,Episode&isMissing=false&sortBy=DateCreated&sortOrder=Descending"
+        "&fields=DateCreated&enableImages=false&enableUserData=false&limit=200"
+    )
+    scheme = JellyfinProvider.scheme
+
+    def parse(self, data: Any) -> list[dict[str, Any]]:
+        return [
+            {
+                "name": plain(x.get("SeriesName") or x.get("Name") or "?")[:60],
+                "episode": x.get("Type") == "Episode",
+                "at": datetime.fromisoformat(x["DateCreated"]).timestamp(),
+            }
+            for x in data.get("Items") or []
+            if x.get("DateCreated")
+        ]
+
+
+class AdguardProvider(KeyedProvider):
+    """AdGuard Home's numbers of the last 24 hours. It has no API keys: the key here is `user:password`."""
+
+    name = "homelab_adguard"
+    interval = 60.0
+    path = "/control/stats?recent=86400000"
+
+    def authorization(self, key: str) -> str:
+        return f"Basic {b64encode(key.encode()).decode()}"
+
+    def next_interval(self) -> float:
+        """AdGuard locks out who insists on a wrong password."""
+        return 3600.0 if self.value and self.value["state"] == "auth" else self.interval
+
+    def parse(self, data: Any) -> list[dict[str, Any]]:
+        return [{"total": int(data["num_dns_queries"]), "blocked": int(data["num_blocked_filtering"])}]
+
+
 def parse_speed(data: Any) -> dict[str, float] | None:
     """Speedtest Tracker's latest result -> {down, up, at} in Mbit/s; None when that test failed."""
     d = data.get("data") or {}
@@ -230,4 +275,12 @@ class SpeedProvider(AddressProvider):
         return parse_speed(r.json()) or self.value or {}  # a failed test keeps the last good one, until it is too old
 
 
-ALL = (KumaProvider, HostProvider, QbittorrentProvider, JellyfinProvider, SpeedProvider)
+ALL = (
+    KumaProvider,
+    HostProvider,
+    QbittorrentProvider,
+    JellyfinProvider,
+    LibraryProvider,
+    AdguardProvider,
+    SpeedProvider,
+)

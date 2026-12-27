@@ -1,9 +1,9 @@
 """Homelab screens for DeskDot (iDotMatrix 32x32).
 
   services.py  Homelab Status, Homelab Internet
-  servers.py   Homelab Host, Homelab Two Hosts, Homelab Disks, Homelab Anomaly
+  servers.py   Homelab Host, Homelab Two Hosts, Homelab Disks, Homelab Backups, Homelab Anomaly
   clock.py     Homelab Clock, Homelab Weather
-  apps.py      Homelab Downloads, Homelab Watching
+  apps.py      Homelab Downloads, Homelab Watching, Homelab New Media, Homelab AdGuard
 
 They build on base.py (how a screen reads its data), draw.py, texts.py, rules.py and providers.py.
 """

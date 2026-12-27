@@ -20,6 +20,7 @@ from deskdot.gfx import Frame
 from plugin import ROOT, providers
 
 NOW = 1_800_000_000.0
+DAY = 24 * 3600
 TODAY = time.struct_time((2026, 2, 22, 6, 3, 0, 6, 53, 0))  # a Sunday, 06:03
 UP, DOWN, PENDING, MAINTENANCE = 1, 0, 2, 3
 SUNNY = {"temp": 21, "unit": "C", "hi": 33, "lo": 20, "condition": "clear", "is_day": True, "label": "CLEAR"}
@@ -59,6 +60,25 @@ def jellyfin(*sessions):
         for user, name, position, paused in sessions
     ]
     return {"http://jelly/Sessions?activeWithinSeconds=960": [{"UserName": "idle"}, *found]}
+
+
+def library(*added):
+    """What arrived in Jellyfin: (series or None, name, days ago)."""
+    found = [
+        {
+            "Name": name,
+            "Type": "Episode" if series else "Movie",
+            "DateCreated": time.strftime("%Y-%m-%dT%H:%M:%S.0000000Z", time.gmtime(NOW - days * DAY)),
+            **({"SeriesName": series} if series else {}),
+        }
+        for series, name, days in added
+    ]
+    return {f"http://jelly{providers.LibraryProvider.path}": {"Items": found}}
+
+
+def adguard(blocked, total):
+    answer = {"num_dns_queries": total, "num_blocked_filtering": blocked}
+    return {"http://adguard/control/stats?recent=86400000": answer}
 
 
 def failing(answers, error):
@@ -142,6 +162,7 @@ NET = {**KUMA, "speed_url": "http://speed"}
 ONE = {"path": "a"}
 TWO = {"title": "NAS", "path": "a", "title2": "PI", "path2": "b"}
 QBIT = {"url": "http://qbit", "key": "k"}
+GUARD = {"url": "http://adguard", "user": "me", "password": "p"}
 JELLY = {"url": "http://jelly", "key": "k"}
 
 PINGS = [
@@ -157,8 +178,12 @@ UNUSUAL = {**CALM, "a": lately(cpu=60, ram=85)}
 DISKS = {"a": [load(disks=[disk("SSD", life=97), disk(bad=6)])], "b": [load(disks=[disk("SSD", life=88)])]}
 MANY_DISKS = {"a": [load(disks=[disk(bad=i) for i in range(6)])], "b": [load(disks=[disk("SSD", life=88)])]}
 BROKEN_DISKS = {"a": [load(disks=[disk(ok=False), disk("SSD", ok=None), {"type": "HD", "ok": False, "gone": True}])]}
+BACKUPS = {"a": [load(backup=NOW - 3 * DAY)], "b": [load(backup=NOW - 5 * 3600)]}
+LATE = {"a": [load(backup=NOW - 12 * DAY)], "b": [load(backup=None)]}
 WORSE_DISKS = {"a": [load(disks=[disk(bad=7, new=1), disk("SSD", life=9)])]}
 TORRENTS = qbittorrent(("Ubuntu.26.04_desktop", 0.42, 23_600_000, "downloading"), ("Debian", 0.99, 400_000, "forcedDL"))
+NEWS = library(*(("Série de TV", f"Episode {i}", 0.2) for i in range(12)), (None, "Filme", 3), (None, "Old", 9))
+ADS = adguard(8123, 45210)
 MOVIE = jellyfin(("Ana", "Série de TV", 60, False), ("Leo", "Filme", 10, True))
 
 # name: (seconds since it appeared, screen, what is behind it and its settings)
@@ -201,6 +226,10 @@ SCENES = {
     "disks, not sent": (0, "homelab_disks", dict(files=BUSY, **TWO)),
     "disks, no file": (0, "homelab_disks", ONE),
     "disks, no address": (0, "homelab_disks", dict(path="")),
+    "backups": (0, "homelab_backups", dict(files=BACKUPS, **TWO)),
+    "backups, late and none": (0, "homelab_backups", dict(files=LATE, **TWO)),
+    "backups, not sent": (0, "homelab_backups", dict(files=BUSY, **ONE)),
+    "backups, silent": (0, "homelab_backups", dict(files=BACKUPS, silent=121, **TWO)),
     "weather": (0, "homelab_weather", dict(weather=SUNNY)),
     "weather, storm": (0, "homelab_weather", dict(weather={**SUNNY, "condition": "storm", "label": "STORM"})),
     "weather, no data": (0, "homelab_weather", {}),
@@ -226,12 +255,25 @@ SCENES = {
     "watching, no key": (0, "homelab_watching", {}),
     "watching, bad key": (0, "homelab_watching", dict(web=failing(MOVIE, 401), **JELLY)),
     "watching, fails": (0, "homelab_watching", dict(web=failing(MOVIE, TIMEOUT), **JELLY)),
+    "new media": (0, "homelab_library", dict(web=NEWS, **JELLY)),
+    "new media, a film": (8, "homelab_library", dict(web=NEWS, **JELLY)),
+    "new media, nothing": (0, "homelab_library", dict(web=library((None, "Old", 9)), **JELLY)),
+    "new media, no key": (0, "homelab_library", {}),
+    "new media, bad key": (0, "homelab_library", dict(web=failing(NEWS, 401), **JELLY)),
+    "new media, fails": (0, "homelab_library", dict(web=failing(NEWS, 500), **JELLY)),
+    "adguard": (0, "homelab_adguard", dict(web=ADS, **GUARD)),
+    "adguard, just started": (0, "homelab_adguard", dict(web=adguard(0, 0), **GUARD)),
+    "adguard, busy": (0, "homelab_adguard", dict(web=adguard(1_234_567, 2_000_000), **GUARD)),
+    "adguard, no address": (0, "homelab_adguard", {}),
+    "adguard, wrong password": (0, "homelab_adguard", dict(web=failing(ADS, 401), **GUARD)),
+    "adguard, fails": (0, "homelab_adguard", dict(web=failing(ADS, TIMEOUT), **GUARD)),
 }  # fmt: skip
 
 # the pictures in the READMEs
 SHOWN = (
-    "clock", "status", "internet, speed", "hosts", "host", "disks", "weather",
-    "downloads", "watching", "anomaly, slow internet", "anomaly, hot", "disks, new defects", "status, one down",
+    "clock", "status", "internet, speed", "hosts", "host", "disks",
+    "backups", "weather", "downloads", "watching", "new media", "adguard",
+    "anomaly, slow internet", "anomaly, hot", "disks, new defects", "backups, late and none", "status, one down",
     "status, two down",
 )  # fmt: skip
 LANGUAGES = {"en": "screens.png", "pt": "screens.pt-BR.png"}
@@ -262,7 +304,7 @@ def picture(cells, columns, zoom, gap):
 def main():
     picture([draw(*c) for c in sheet()], COLUMNS, ZOOM, ZOOM).save(SHEET, optimize=True)
     for lang, name in LANGUAGES.items():
-        picture([draw(n, lang) for n in SHOWN], 7, 10, 10).save(ROOT / "docs" / name, optimize=True)
+        picture([draw(n, lang) for n in SHOWN], 6, 10, 10).save(ROOT / "docs" / name, optimize=True)
 
 
 if __name__ == "__main__":

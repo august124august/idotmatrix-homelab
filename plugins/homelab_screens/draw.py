@@ -42,6 +42,20 @@ def speed_text(mbps: float) -> str:
     return f"{mbps / 1000:.1f}" if mbps < 9950 else f"{mbps / 1000:.0f}G"
 
 
+def short_count(n: int, exact: bool = True) -> str:
+    """980, 8.1K, 45K, 1.2M; without the decimals when not exact."""
+    if n < 1000:
+        return str(n)
+    v, unit = (n / 1000, "K") if n < 999_500 else (n / 1_000_000, "M")
+    return f"{v:.1f}{unit}" if exact and v < 9.95 else f"{v:.0f}{unit}"
+
+
+def short_age(seconds: float) -> str:
+    """5H, 47H, then 2D: hours and days start with the same letter in every language here."""
+    hours = max(0, int(seconds // 3600))
+    return f"{hours}H" if hours < 48 else f"{min(hours // 24, 999)}D"
+
+
 def short_speed(bps: float) -> str:
     for unit, k in (("G", 1e9), ("M", 1e6), ("K", 1e3)):
         if bps >= k:

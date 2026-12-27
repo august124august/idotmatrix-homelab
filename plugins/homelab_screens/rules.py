@@ -12,6 +12,7 @@ Disk = dict[str, Any]
 DOWN, UP, PENDING, MAINTENANCE = 0, 1, 2, 3
 STALE_AFTER = 120.0  # seconds without fresh data before a screen says so
 SPEED_STALE = 26 * 3600.0  # an older speed test is not worth showing
+DAY = 24 * 3600.0
 SUSTAIN = 180.0  # seconds a value must stay high before it counts as an anomaly
 BASELINE = 3600.0  # "normal" is the median of this many seconds
 BASELINE_MIN = 1200.0  # do not judge "unusual" with less history than this

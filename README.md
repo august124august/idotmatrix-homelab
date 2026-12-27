@@ -6,7 +6,7 @@ Your homelab status on a 32x32 iDotMatrix Bluetooth panel. A plugin for [DeskDot
 
 ![Photo of the panel showing services, clock, two hosts and weather](docs/panel.jpg)
 
-![Clock, status, internet with speed test, two hosts, one host, disks, weather, downloads, watching, slow internet, hot server, disks with new defects, one service down, two services down](docs/screens.png)
+![Clock, status, internet with speed test, two hosts, one host, disks, backups, weather, downloads, watching, new media, AdGuard, slow internet, hot server, disks with new defects, late backups, one service down, two services down](docs/screens.png)
 
 | Screen | Shows |
 | --- | --- |
@@ -16,16 +16,21 @@ Your homelab status on a 32x32 iDotMatrix Bluetooth panel. A plugin for [DeskDot
 | Homelab Host | CPU, RAM, disk and temperature of a server |
 | Homelab Two Hosts | the same numbers of two servers side by side |
 | Homelab Disks | health of every disk in %, by server; takes over the panel when one is failing |
+| Homelab Backups | how long ago each server made its last backup; red when it is late |
 | Homelab Weather | DeskDot's weather, with the condition in your language |
 | Homelab Anomaly | high or unusual load, heat or latency, only while it lasts |
 | Homelab Downloads | what qBittorrent is downloading, speed and progress |
 | Homelab Watching | who is watching Jellyfin, and what |
+| Homelab New Media | films and episodes that just arrived in Jellyfin |
+| Homelab AdGuard | how much AdGuard Home blocked in the last 24 hours |
 
 When a service goes down, the status screen takes over the panel until it is back (the playlist must be running).
-If the data stops arriving, the screens say so within two minutes instead of showing old numbers.
+If the data stops arriving, the screens say so instead of showing old numbers: within two minutes, or half an hour in New Media.
 
-Downloads, Watching and Anomaly are skipped in the playlist when there is nothing to show. Texts in English or Portuguese.
-Only Downloads and Watching need an API key.
+Downloads, Watching, New Media and Anomaly are skipped in the playlist when there is nothing to show. Texts in English or Portuguese.
+Only Downloads, Watching and New Media need an API key, and AdGuard a password.
+
+Your phone can also be warned [when a disk gets worse](#phone-alert-optional).
 
 ## You need
 
@@ -38,8 +43,8 @@ Close the phone app: DeskDot has to hold the panel's connection.
 ## Install
 
 1. Install DeskDot by following [its own instructions](https://github.com/shivpatel2468/idotmatrix#readme).
-2. Download [`homelab.py`](https://github.com/izkprt/idotmatrix-homelab/releases/latest/download/homelab.py), copy it into
-   DeskDot's `plugins/` folder and restart DeskDot.
+2. Download [`homelab.zip`](https://github.com/izkprt/idotmatrix-homelab/releases/latest/download/homelab.zip), unzip it into
+   DeskDot's `plugins/` folder and restart DeskDot. The folder must have `homelab.py` and `homelab_screens` side by side.
 3. In the DeskDot studio, open **Homelab Status**, **Homelab Internet** and **Homelab Clock** and set the Uptime Kuma address
    (`http://kuma.local:3001`), the status page slug (the part after `/status/`) and the language.
 4. Add the screens to the playlist and press play.
@@ -47,7 +52,7 @@ Close the phone app: DeskDot has to hold the panel's connection.
 A new monitor shows up on its own once you add it to that status page in Uptime Kuma. There is room for 48 dots; above
 that, the count and the alerts still work.
 
-To update, replace `plugins/homelab.py` with the new version and restart DeskDot. Your settings are kept.
+To update, unzip the new version over the old one and restart DeskDot. Your settings are kept.
 
 ### Download and upload speed (optional)
 
@@ -55,15 +60,18 @@ In **Homelab Internet**, set the address of your [Speedtest Tracker](https://git
 (`http://speedtest.local`). It shows the last result in Mbit/s (`1.2` means 1.2 Gbit/s) and needs no API key. A result
 older than 26 hours is hidden.
 
-### Downloads and Watching (optional)
+### Downloads, Watching, New Media and AdGuard (optional)
 
-Set the address and the API key of each one in the studio:
+Set the address and the key of each one in the studio:
 
 - **Homelab Downloads**: needs qBittorrent 5.2 or newer, which has API keys in the Web UI options.
-- **Homelab Watching**: create the key in Jellyfin under Dashboard > API Keys.
+- **Homelab Watching** and **Homelab New Media**: create the key in Jellyfin under Dashboard > API Keys. The same one
+  works in both.
+- **Homelab AdGuard**: your AdGuard Home user and password, because it has no API keys. Its statistics must be kept for
+  24 hours or more.
 
-DeskDot stores the keys in plain text in its `data/state.json` and masks them in the studio. Both keys give full
-control of their service, so keep the DeskDot machine private.
+DeskDot stores the keys in plain text in its `data/state.json` and masks them in the studio. Each one gives full
+control of its service, so keep the DeskDot machine private.
 
 ### Host screen (optional)
 
@@ -102,6 +110,31 @@ On each server that sends its numbers, install `smartmontools` and copy `scripts
 
 Took out a disk, or accept its new bad sectors? Delete its file in `/var/lib/homelab-disks` on the server. USB disks are
 ignored. This is an estimate: keep backups.
+
+### Phone alert (optional)
+
+Uptime Kuma can warn your phone when a disk turns red, or stops answering, even with the panel off.
+
+1. In Uptime Kuma, add a **Push** monitor with a heartbeat interval of 7200 seconds and the notification you use.
+2. On the server, copy `scripts/disk-alert.sh` next to `disk-health.sh`. It needs `curl`.
+3. Save the push address of that monitor in a file that only root reads:
+   `install -m 600 /dev/null /etc/homelab-disk-alert && nano /etc/homelab-disk-alert`
+4. Run `disk-alert.sh`, which prints `up` and the health of each disk, and `disk-alert.sh test`, which sends a made-up
+   failure to your phone. Run it once more to clear it.
+5. Copy both `systemd/homelab-disk-alert` files to `/etc/systemd/system/` and run
+   `systemctl enable --now homelab-disk-alert.timer`. It checks every hour.
+
+### Backups (optional)
+
+In `homelab-metrics.service`, tell `host-metrics.sh` where the backups are, after the disk path:
+
+```text
+host-metrics.sh / "/var/lib/vz/dump/*.zst"
+```
+
+It sends the date of the newest of those files. If the backup goes elsewhere, end your backup job with
+`touch /var/lib/last-backup` and use that path. In **Homelab Backups**, point to the same JSON files and choose after how
+many days a backup is late.
 
 ### Anomaly (optional)
 

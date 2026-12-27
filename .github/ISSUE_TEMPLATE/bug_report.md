@@ -13,7 +13,7 @@ labels: bug
 
 **Versions / Versões**
 - DeskDot:
-- Uptime Kuma / qBittorrent / Jellyfin:
+- Uptime Kuma / qBittorrent / Jellyfin / AdGuard Home:
 - Panel or simulator / Painel ou simulador:
 
 **DeskDot log**

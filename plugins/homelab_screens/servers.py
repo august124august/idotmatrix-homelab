@@ -12,8 +12,8 @@ from deskdot.gfx import Frame
 from deskdot.gfx.font import measure
 
 from .base import HomelabSettings, HostApp, HostsSettings, KumaApp, LimitSettings
-from .draw import AMBER, BLUE, GREEN, GREY, RED, TRACK, WHITE, heading, large
-from .rules import UP, Disk, disk_color, disk_health, host_anomalies, ping_anomaly
+from .draw import AMBER, BLUE, GREEN, GREY, RED, TRACK, WHITE, heading, large, short_age
+from .rules import DAY, UP, Disk, disk_color, disk_health, host_anomalies, ping_anomaly
 
 
 class HostSettings(LimitSettings):
@@ -127,6 +127,55 @@ class HomelabDisks(HostApp):
         f.text(0, y, label, GREY)
         f.text_right(26, y, text, WHITE if color == GREEN else color)
         f.rect(29, y + 1, 3, 3, color)
+
+
+class BackupsSettings(HomelabSettings):
+    title: str = Field("A", max_length=5, title="First server: short name")
+    path: str = Field("data/a.json", max_length=80, title="First server: JSON file")
+    title2: str = Field("B", max_length=5, title="Second server: short name")
+    path2: str = Field("", max_length=80, title="Second server: JSON file", description="Empty = only one server")
+    days: int = Field(8, ge=1, le=366, title="Late after (days)", description="8 suits a weekly backup, 2 a daily one")
+    takeover: bool = Field(False, title="Take over the panel when a backup is late")
+
+
+@register
+class HomelabBackups(HostApp):
+    id = "homelab_backups"
+    name = "Homelab Backups"
+    description = "How long ago each server made its last backup. Red when it is late."
+    icon = "archive"
+    category = "data"
+    Settings = BackupsSettings
+    background = True
+
+    def hosts(self) -> list[tuple[str, str]]:
+        return [(title, path) for title, path in super().hosts() if path]
+
+    def age(self, path: str) -> float | None:
+        """Seconds since the last backup, infinite when there is none; None when the server does not say."""
+        d = self.data(path) or {}
+        if "backup" not in d:
+            return None
+        return time.time() - d["backup"] if isinstance(d["backup"], (int, float)) else float("inf")
+
+    def late(self, age: float) -> bool:
+        return age > self.settings.days * DAY
+
+    def wants_focus(self) -> bool:
+        ages = [self.age(path) for _, path in self.hosts()]
+        return self.settings.takeover and any(age is not None and self.late(age) for age in ages)
+
+    def render(self, f: Frame, t: float) -> None:
+        heading(f, 1, self.tr["backups"], BLUE)
+        for i, (title, path) in enumerate(self.hosts()):
+            y, age = 10 + i * 12, self.age(path)
+            f.text(0, y, title, GREY)
+            if age is None:
+                f.text_right(31, y, "--", AMBER)
+                continue
+            color = RED if self.late(age) else GREEN
+            f.text_right(31, y, self.tr["never"] if age == float("inf") else short_age(age), color)
+            f.bar(0, y + 7, 32, 2, min(1.0, age / (self.settings.days * DAY)), color, track=TRACK)
 
 
 class AnomalySettings(HostsSettings):

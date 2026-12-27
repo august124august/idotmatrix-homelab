@@ -1,6 +1,7 @@
 #!/bin/sh
 # Prints CPU, RAM, disk and temperature of this machine as one JSON line.
-# usage: host-metrics.sh [disk path, default /]
+# usage: host-metrics.sh [disk path, default /] ['backup files', such as '/var/lib/vz/dump/*.zst']
+# With backup files, it adds when the newest one was written; null = there is none.
 # With disk-health.sh in the same folder, it adds the health of the disks, read again every 30 minutes.
 cpu() { awk '/^cpu /{print $2+$3+$4+$5+$6+$7+$8+$9, $5+$6}' /proc/stat; }
 a=$(cpu); sleep 2; b=$(cpu)
@@ -23,4 +24,10 @@ if [ -x "$H" ]; then
   DISKS=$(cat "$C" 2>/dev/null)
   DISKS=${DISKS:+",\"disks\":$DISKS"}
 fi
-printf '{"cpu":%s,"ram":%s,"disk":%s,"temp":%s%s}\n' "$CPU" "$RAM" "${DISK:-null}" "$TEMP" "$DISKS"
+BACKUP=
+if [ -n "$2" ]; then
+  # shellcheck disable=SC2012,SC2086 # $2 can be a pattern; stat gives only the date
+  BACKUP=$(stat -c %Y $2 2>/dev/null | sort -n | tail -n 1)
+  BACKUP=",\"backup\":${BACKUP:-null}"
+fi
+printf '{"cpu":%s,"ram":%s,"disk":%s,"temp":%s%s%s}\n' "$CPU" "$RAM" "${DISK:-null}" "$TEMP" "$BACKUP" "$DISKS"

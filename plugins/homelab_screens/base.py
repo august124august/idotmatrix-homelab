@@ -140,36 +140,54 @@ class HostApp(HomelabApp):
 
 
 class KeyedApp(HomelabApp):
-    """Shows one item at a time; the playlist skips it while there is nothing to show."""
+    """Reads one program behind a key."""
 
     source = ""  # provider
-    title = ""  # in TEXT
-    background = True
-    fps = 8.0
-    seconds = 8  # per item
+    title = ""  # in TEXT, like the messages
+    messages = {"unset": "key", "auth": "badkey"}
 
     def on_start(self) -> None:
         p = self.provider(self.source)
         if p is not None:
             p.configure(self.settings.url, self.settings.key)
 
-    def _value(self) -> dict[str, Any] | None:
+    def value(self) -> dict[str, Any]:
+        """{"state": "ok", "items": [...]}, or only another state."""
         p = self.provider(self.source)
-        return p.value if p is not None and p.age <= STALE_AFTER else None
+        fresh = p is not None and p.age <= max(STALE_AFTER, 2.5 * p.next_interval())
+        return (p.value if fresh else None) or {"state": "nodata"}
 
-    def relevant(self) -> bool:
-        return bool((self._value() or {}).get("items"))
+    def items(self) -> list[dict[str, Any]]:
+        return self.value().get("items", [])
 
     def render(self, f: Frame, t: float) -> None:
-        v = self._value() or {"state": "nodata"}
         heading(f, 1, self.tr[self.title], BLUE)
-        if v["state"] != "ok":
-            self.message(f, {"unset": "key", "auth": "badkey"}.get(v["state"], "nodata"))
-        elif not v["items"]:
-            self.message(f, "idle", GREY)
+        state = self.value()["state"]
+        if state == "ok":
+            self.show(f, t, self.items())
         else:
-            items = v["items"]
+            self.message(f, self.messages.get(state, "nodata"))
+
+    def show(self, f: Frame, t: float, items: list[dict[str, Any]]) -> None:
+        raise NotImplementedError
+
+
+class ListApp(KeyedApp):
+    """Shows one item at a time; the playlist skips it while there is nothing to show."""
+
+    empty = "idle"  # in TEXT
+    background = True
+    fps = 8.0
+    seconds = 8  # per item
+
+    def relevant(self) -> bool:
+        return bool(self.items())
+
+    def show(self, f: Frame, t: float, items: list[dict[str, Any]]) -> None:
+        if items:
             self.item(f, t % self.seconds, items[int(t // self.seconds) % len(items)], items)
+        else:
+            self.message(f, self.empty, GREY)
 
     def item(self, f: Frame, t: float, it: dict[str, Any], items: list[dict[str, Any]]) -> None:
         raise NotImplementedError

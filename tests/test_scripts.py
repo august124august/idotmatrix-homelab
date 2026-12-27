@@ -154,6 +154,15 @@ class HostMetrics(Machine):
         found = self.run_script("host-metrics.sh", "/nowhere")
         self.assertEqual((found["temp"], found["disk"]), (None, None))
 
+    def test_newest_backup(self):
+        self.assertNotIn("backup", self.run_script("host-metrics.sh", "/"))
+        pattern = f"{self.root}/dump/*.zst"
+        self.assertIsNone(self.run_script("host-metrics.sh", "/", pattern)["backup"])
+        for name, at in (("a.zst", 1000), ("b.zst", 3000), ("c.zst", 2000), ("failed.log", 9000)):
+            os.utime(self.write(f"dump/{name}"), (at, at))
+        self.assertEqual(self.run_script("host-metrics.sh", "/", pattern)["backup"], 3000)
+        self.assertEqual(self.run_script("host-metrics.sh", "/", f"{self.root}/dump/a.zst")["backup"], 1000)
+
     def test_disks_are_read_every_30_minutes(self):
         def disks():
             return self.run_script("host-metrics.sh").get("disks")
