@@ -1,0 +1,50 @@
+"""Colours and text helpers."""
+
+from __future__ import annotations
+
+from deskdot.gfx import Frame
+from deskdot.gfx.font import measure
+
+RGB = tuple[int, int, int]
+
+GREEN, RED, AMBER, BLUE = (0, 220, 90), (255, 30, 30), (255, 150, 0), (40, 150, 255)
+WHITE, GREY, TRACK = (255, 255, 255), (130, 130, 150), (50, 50, 66)
+
+
+def heading_width(text: str) -> int:
+    return measure(text, "tiny") - 2 * text.count("I")
+
+
+def heading(f: Frame, y: int, text: str, color: RGB) -> None:
+    """Centred tiny text; when it would touch the edges, every I becomes a single column."""
+    if measure(text, "tiny") <= 31:
+        f.text_center(y, text, color)
+        return
+    x = (32 - heading_width(text)) // 2
+    for c in text:
+        if c == "I":
+            f.vline(x, y, 5, color)
+            x += 2
+        else:
+            f.text(x, y, c, color)
+            x += measure(c, "tiny") + 1
+
+
+def large(f: Frame, y: int, text: str, color: RGB, room: int = 32) -> None:
+    """Centred text in the larger font, or tiny when it does not fit."""
+    f.text_center(y, text, color, font="small" if measure(text, "small") <= room else "tiny")
+
+
+def speed_text(mbps: float) -> str:
+    """At most 11 pixels wide: 628, then 1.2 (Gbit/s), then 10G."""
+    if mbps < 999.5:
+        return f"{mbps:.0f}"
+    return f"{mbps / 1000:.1f}" if mbps < 9950 else f"{mbps / 1000:.0f}G"
+
+
+def short_speed(bps: float) -> str:
+    for unit, k in (("G", 1e9), ("M", 1e6), ("K", 1e3)):
+        if bps >= k:
+            v = bps / k
+            return f"{v:.0f}{unit}B/S" if v >= 10 else f"{v:.1f}{unit}B/S"
+    return "0KB/S"

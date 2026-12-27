@@ -14,10 +14,10 @@ from unittest.mock import patch
 import httpx
 import numpy as np
 from PIL import Image
-from plugin import ROOT, homelab
 
 from deskdot.engine.app import REGISTRY
 from deskdot.gfx import Frame
+from plugin import ROOT, providers
 
 NOW = 1_800_000_000.0
 TODAY = time.struct_time((2026, 2, 22, 6, 3, 0, 6, 53, 0))  # a Sunday, 06:03
@@ -92,7 +92,7 @@ class Screen:
         self.web, self.files = web or {}, files or {}
         hub = SimpleNamespace(http=SimpleNamespace(get=self._get))
         cls = REGISTRY[app]
-        self.providers = {p.name: p(hub) for p in homelab.providers.ALL if p.name in cls.uses and p.name != "weather"}
+        self.providers = {p.name: p(hub) for p in providers.ALL if p.name in cls.uses}
         self.providers["weather"] = SimpleNamespace(value=weather, age=0.0, error=None)
         self.app = cls(SimpleNamespace(provider=self.providers.__getitem__), cls.Settings(**settings))
         self.at = NOW - silent
@@ -116,7 +116,7 @@ class Screen:
             rounds = max(map(len, self.files.values()), default=1) if p.name == "homelab_hostfile" else 1
             for ago in reversed(range(rounds)):
                 now = {f: {**r[-1 - ago], "_at": self.at - 30 * ago} for f, r in self.files.items() if ago < len(r)}
-                with patch.object(homelab.HostProvider, "_read", staticmethod(now.get)):
+                with patch.object(providers.HostProvider, "_read", staticmethod(now.get)):
                     try:
                         p.value, p.updated = await p.fetch(), self.at
                     except httpx.HTTPError:

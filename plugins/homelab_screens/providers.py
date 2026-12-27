@@ -1,0 +1,233 @@
+"""Where the numbers come from. DeskDot polls a provider only while a screen that uses it needs it."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from collections import deque
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+from deskdot.providers.base import Provider
+
+from .rules import PENDING, STALE_AFTER
+from .texts import plain
+
+
+def parse_kuma(page: dict[str, Any], beats: dict[str, Any]) -> list[dict[str, Any]]:
+    """Status page + heartbeat JSON -> [{name, status, ping, history}] in page order."""
+    lists = beats.get("heartbeatList") or {}
+    out: list[dict[str, Any]] = []
+    seen: set[Any] = set()
+    for group in page.get("publicGroupList") or []:
+        for m in group.get("monitorList") or []:
+            if m["id"] in seen:
+                continue
+            seen.add(m["id"])
+            hb = lists.get(str(m["id"])) or []
+            out.append(
+                {
+                    "name": plain(m["name"]),
+                    "status": hb[-1]["status"] if hb else PENDING,
+                    "ping": hb[-1].get("ping") if hb else None,
+                    "history": [b["ping"] for b in hb[-60:] if b.get("ping") is not None],
+                }
+            )
+    return out
+
+
+class KumaProvider(Provider[dict[tuple[str, str], list[dict[str, Any]]]]):
+    """Polls every status page the visible apps asked for. value[url, slug] = monitors."""
+
+    name = "homelab_kuma"
+    interval = 20.0
+    retry = 10.0
+
+    def __init__(self, hub: Any) -> None:
+        super().__init__(hub)
+        self.wanted: set[tuple[str, str]] = set()
+        self.fresh: dict[tuple[str, str], float] = {}
+
+    def want(self, url: str, slug: str) -> None:
+        if url and (url, slug) not in self.wanted:
+            self.wanted.add((url, slug))
+            self.refresh()
+
+    def monitors(self, url: str, slug: str) -> list[dict[str, Any]] | None:
+        """None when there is no data, or it is too old to trust."""
+        if time.time() - self.fresh.get((url, slug), 0.0) > STALE_AFTER:
+            return None
+        return (self.value or {}).get((url, slug))
+
+    async def _one(self, url: str, slug: str) -> list[dict[str, Any]]:
+        async def get(path: str) -> dict[str, Any]:
+            r = await self.hub.http.get(f"{url.rstrip('/')}/api/status-page/{path}")
+            r.raise_for_status()
+            return r.json()
+
+        slug = quote(slug, safe="")
+        return parse_kuma(*await asyncio.gather(get(slug), get(f"heartbeat/{slug}")))
+
+    async def fetch(self) -> dict[tuple[str, str], list[dict[str, Any]]]:
+        value = dict(self.value or {})
+        pages = list(self.wanted)
+        results = await asyncio.gather(*(self._one(*page) for page in pages), return_exceptions=True)
+        for page, res in zip(pages, results, strict=True):
+            if not isinstance(res, BaseException):
+                value[page], self.fresh[page] = res, time.time()
+            elif len(pages) == 1:
+                raise res
+        return value
+
+
+class HostProvider(Provider[dict[str, dict[str, Any]]]):
+    """Reads small JSON files. value[path] = {cpu, ram, disk, temp, _at}."""
+
+    name = "homelab_hostfile"
+    interval = 5.0
+    retry = 10.0
+
+    def __init__(self, hub: Any) -> None:
+        super().__init__(hub)
+        self.wanted: set[str] = set()
+        self.history: dict[str, deque[dict[str, Any]]] = {}
+
+    def want(self, path: str) -> None:
+        if path and path not in self.wanted:
+            self.wanted.add(path)
+            self.refresh()
+
+    @staticmethod
+    def _read(path: str) -> dict[str, Any] | None:
+        try:
+            p = Path(path)
+            d = json.loads(p.read_text())
+            return {**d, "_at": p.stat().st_mtime} if isinstance(d, dict) else None
+        except (OSError, ValueError):
+            return None
+
+    async def fetch(self) -> dict[str, dict[str, Any]]:
+        out = {}
+        for path in list(self.wanted):
+            d = await asyncio.to_thread(self._read, path)
+            if d is not None:
+                out[path] = d
+                past = self.history.setdefault(path, deque(maxlen=1000))
+                if not past or past[-1]["_at"] != d["_at"]:
+                    past.append(d)
+        return out
+
+
+class AddressProvider(Provider[dict[str, Any]]):
+    """Reads the one address its screen was given. A new address or key drops the old data."""
+
+    def __init__(self, hub: Any) -> None:
+        super().__init__(hub)
+        self.target = ("", "")
+
+    def configure(self, url: str, key: str = "") -> None:
+        target = (url.strip().rstrip("/"), key.strip())
+        if target != self.target:
+            self.target, self.value, self.updated = target, None, 0.0
+            self.refresh()
+
+    async def get(self, path: str, headers: dict[str, str]) -> Any:
+        target = self.target
+        r = await self.hub.http.get(target[0] + path, headers=headers)
+        if target != self.target:
+            raise RuntimeError("settings changed")
+        return r
+
+
+class KeyedProvider(AddressProvider):
+    """One JSON endpoint behind an API key. The key only travels in a header, never in the URL or the log."""
+
+    path: str
+    scheme: str
+    retry = 30.0
+
+    def parse(self, data: Any) -> list[dict[str, Any]]:
+        raise NotImplementedError
+
+    async def fetch(self) -> dict[str, Any]:
+        if not all(self.target):
+            return {"state": "unset", "items": []}
+        r = await self.get(self.path, {"Authorization": self.scheme.format(self.target[1])})
+        if r.status_code in (401, 403):
+            return {"state": "auth", "items": []}
+        r.raise_for_status()
+        return {"state": "ok", "items": self.parse(r.json())}
+
+
+class QbittorrentProvider(KeyedProvider):
+    name = "homelab_qbittorrent"
+    interval = 5.0
+    path = "/api/v2/torrents/info?filter=downloading"
+    scheme = "Bearer {}"
+    STATES = ("downloading", "forcedDL", "stalledDL", "metaDL", "forcedMetaDL")
+
+    def parse(self, data: Any) -> list[dict[str, Any]]:
+        out = [
+            {
+                "name": plain(t.get("name") or "?").replace(".", " ").replace("_", " ")[:60],
+                "progress": float(t.get("progress") or 0),
+                "speed": int(t.get("dlspeed") or 0),
+            }
+            for t in data
+            if t.get("state") in self.STATES
+        ]
+        return sorted(out, key=lambda d: -d["speed"])
+
+
+class JellyfinProvider(KeyedProvider):
+    name = "homelab_jellyfin"
+    interval = 15.0
+    path = "/Sessions?activeWithinSeconds=960"
+    scheme = 'MediaBrowser Token="{}"'
+
+    def parse(self, data: Any) -> list[dict[str, Any]]:
+        out = []
+        for x in data:
+            item, play = x.get("NowPlayingItem"), x.get("PlayState") or {}
+            if not item:
+                continue
+            total, pos = item.get("RunTimeTicks"), play.get("PositionTicks")
+            out.append(
+                {
+                    "name": plain(item.get("SeriesName") or item.get("Name") or "?")[:60],
+                    "user": plain(x.get("UserName") or "?")[:12],
+                    "paused": bool(play.get("IsPaused")),
+                    "progress": pos / total if pos and total else 0.0,
+                }
+            )
+        return out
+
+
+def parse_speed(data: Any) -> dict[str, float] | None:
+    """Speedtest Tracker's latest result -> {down, up, at} in Mbit/s; None when that test failed."""
+    d = data.get("data") or {}
+    if d.get("failed") or not d.get("download") or not d.get("upload"):
+        return None
+    at = datetime.fromisoformat(d["created_at"]).timestamp()
+    return {"down": float(d["download"]), "up": float(d["upload"]), "at": at}
+
+
+class SpeedProvider(AddressProvider):
+    """The last Speedtest Tracker result, from the endpoint it keeps open for dashboards (no API key)."""
+
+    name = "homelab_speed"
+    interval = 300.0
+    retry = 60.0
+
+    async def fetch(self) -> dict[str, Any]:
+        if not self.target[0]:
+            return {}
+        r = await self.get("/api/speedtest/latest", {"Accept": "application/json"})
+        r.raise_for_status()
+        return parse_speed(r.json()) or self.value or {}  # a failed test keeps the last good one, until it is too old
+
+
+ALL = (KumaProvider, HostProvider, QbittorrentProvider, JellyfinProvider, SpeedProvider)

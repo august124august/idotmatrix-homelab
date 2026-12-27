@@ -8,7 +8,8 @@ import types
 import unittest
 from pathlib import Path
 
-from plugin import homelab
+from deskdot.gfx.font import measure
+from plugin import draw, providers, rules, texts
 
 NOW = 1_000_000.0
 LIMITS = types.SimpleNamespace(warn=80, crit=92, temp_warn=75, temp_crit=88)
@@ -26,7 +27,7 @@ def history(minutes, last=0, change=None, **base):
 
 class HostRules(unittest.TestCase):
     def check(self, past, *expected, now=NOW):
-        found = homelab.host_anomalies(past, now, LIMITS)
+        found = rules.host_anomalies(past, now, LIMITS)
         self.assertEqual([(a["key"], a["red"]) for a in found], list(expected))
 
     def test_calm(self):
@@ -63,11 +64,11 @@ class HostRules(unittest.TestCase):
 
 class PingRules(unittest.TestCase):
     def test_slow(self):
-        self.assertEqual(homelab.ping_anomaly([14] * 57 + [180] * 3)["value"], 180)
+        self.assertEqual(rules.ping_anomaly([14] * 57 + [180] * 3)["value"], 180)
 
     def test_not_slow_enough(self):
         for h in ([14] * 60, [14] * 58 + [180] * 2, [14] * 57 + [40] * 3, [1] * 57 + [30] * 3, [180] * 3):
-            self.assertIsNone(homelab.ping_anomaly(h))
+            self.assertIsNone(rules.ping_anomaly(h))
 
 
 class SpeedRules(unittest.TestCase):
@@ -81,7 +82,7 @@ class SpeedRules(unittest.TestCase):
             seen.append(url)
             return types.SimpleNamespace(raise_for_status=lambda: None, json=lambda: body)
 
-        p = homelab.SpeedProvider(types.SimpleNamespace(http=types.SimpleNamespace(get=get)))
+        p = providers.SpeedProvider(types.SimpleNamespace(http=types.SimpleNamespace(get=get)))
         p.configure("http://speedtest.local/ ")
         p.value = before
         value = asyncio.run(p.fetch())
@@ -99,13 +100,13 @@ class SpeedRules(unittest.TestCase):
 
     def test_text_fits(self):
         for mbps, text in ((0.4, "0"), (627.97, "628"), (999.6, "1.0"), (1234, "1.2"), (9960, "10G"), (25000, "25G")):
-            self.assertEqual(homelab.speed_text(mbps), text)
-            self.assertLessEqual(homelab.measure(text, "tiny"), 11, text)
+            self.assertEqual(draw.speed_text(mbps), text)
+            self.assertLessEqual(measure(text, "tiny"), 11, text)
 
 
 class HostFiles(unittest.TestCase):
     def test_reads_only_what_makes_sense(self):
-        read = homelab.HostProvider._read
+        read = providers.HostProvider._read
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, "host.json")
             self.assertIsNone(read(str(path)))
@@ -123,43 +124,43 @@ class DiskRules(unittest.TestCase):
 
     def check(self, disk, health, color, **change):
         d = {**disk, **change}
-        self.assertEqual((homelab.disk_health(d), homelab.disk_color(d)), (health, color), change)
+        self.assertEqual((rules.disk_health(d), rules.disk_color(d)), (health, color), change)
 
     def test_published_examples(self):
         clean = {**self.HD, "bad": 0, "spin": 0}
-        self.assertEqual(homelab.disk_health(clean), 100)
-        self.assertEqual(homelab.disk_health({**clean, "bad": 2}), 98)
-        self.assertEqual(homelab.disk_health({**clean, "bad": 2, "pending": 5}), 95)
-        self.assertEqual(homelab.disk_health({**clean, "offline": 512}), 30)
+        self.assertEqual(rules.disk_health(clean), 100)
+        self.assertEqual(rules.disk_health({**clean, "bad": 2}), 98)
+        self.assertEqual(rules.disk_health({**clean, "bad": 2, "pending": 5}), 95)
+        self.assertEqual(rules.disk_health({**clean, "offline": 512}), 30)
 
     def test_hard_drive(self):
-        self.check(self.HD, 97, homelab.GREEN, bad=3, spin=0)
-        self.check(self.HD, 65, homelab.AMBER)
-        self.check(self.HD, 65, homelab.RED, bad=7, new=1)
-        self.check(self.HD, 65, homelab.RED, pending=1)
-        self.check(self.HD, 28, homelab.RED, bad=500, spin=2)
-        self.check(self.HD, 65, homelab.RED, ok=False)
+        self.check(self.HD, 97, draw.GREEN, bad=3, spin=0)
+        self.check(self.HD, 65, draw.AMBER)
+        self.check(self.HD, 65, draw.RED, bad=7, new=1)
+        self.check(self.HD, 65, draw.RED, pending=1)
+        self.check(self.HD, 28, draw.RED, bad=500, spin=2)
+        self.check(self.HD, 65, draw.RED, ok=False)
 
     def test_ssd(self):
-        self.check(self.SSD, 98, homelab.GREEN)
-        self.check(self.SSD, 98, homelab.AMBER, bad=1, new=1)
-        self.check(self.SSD, 20, homelab.AMBER, life=20)
-        self.check(self.SSD, 10, homelab.RED, life=10)
-        self.check(self.SSD, 100, homelab.GREEN, life=None)
+        self.check(self.SSD, 98, draw.GREEN)
+        self.check(self.SSD, 98, draw.AMBER, bad=1, new=1)
+        self.check(self.SSD, 20, draw.AMBER, life=20)
+        self.check(self.SSD, 10, draw.RED, life=10)
+        self.check(self.SSD, 100, draw.GREEN, life=None)
 
     def test_silent_and_missing(self):
-        self.check(self.HD, None, homelab.AMBER, ok=None)
+        self.check(self.HD, None, draw.AMBER, ok=None)
         gone = {"type": "HD", "ok": False, "gone": True}
-        self.assertEqual((homelab.disk_health(gone), homelab.disk_color(gone)), (None, homelab.RED))
+        self.assertEqual((rules.disk_health(gone), rules.disk_color(gone)), (None, draw.RED))
 
 
 class Texts(unittest.TestCase):
     def test_every_text_fits_the_panel(self):
-        texts = [t for lang in homelab.TEXT.values() for t in lang.values()] + list(homelab.CONDITIONS_PT.values())
-        for text in texts:
-            self.assertLessEqual(homelab.heading_width(text), 32, text)
-        for text in homelab.CONDITIONS_PT.values():  # drawn by DeskDot, without the narrow I
-            self.assertLessEqual(homelab.measure(text, "tiny"), 32, text)
+        words = [t for lang in texts.TEXT.values() for t in lang.values()] + list(texts.CONDITIONS_PT.values())
+        for text in words:
+            self.assertLessEqual(draw.heading_width(text), 32, text)
+        for text in texts.CONDITIONS_PT.values():  # drawn by DeskDot, without the narrow I
+            self.assertLessEqual(measure(text, "tiny"), 32, text)
 
 
 if __name__ == "__main__":

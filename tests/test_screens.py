@@ -5,12 +5,36 @@ from unittest.mock import patch
 
 import numpy as np
 from PIL import Image
-from scenes import (
-    ALL_UP, CALM, COLUMNS, DISKS, DOWN, FAST, JELLY, KUMA, MOVIE, QBIT, SCENES, SHEET, SLOW, TORRENTS, TWO, UP,
-    WORSE_DISKS, Screen, draw, failing, jellyfin, kuma, lately, picture, qbittorrent, sheet,
-)  # fmt: skip
 
 from deskdot.engine.app import REGISTRY
+from scenes import (
+    ALL_UP,
+    CALM,
+    COLUMNS,
+    DISKS,
+    DOWN,
+    FAST,
+    JELLY,
+    KUMA,
+    MOVIE,
+    QBIT,
+    SCENES,
+    SHEET,
+    SLOW,
+    TORRENTS,
+    TWO,
+    UP,
+    WORSE_DISKS,
+    Screen,
+    draw,
+    failing,
+    jellyfin,
+    kuma,
+    lately,
+    picture,
+    qbittorrent,
+    sheet,
+)  # fmt: skip
 
 
 class Pictures(unittest.TestCase):

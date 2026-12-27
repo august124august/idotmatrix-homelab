@@ -1,12 +1,12 @@
-"""Loads plugins/homelab.py once for every test. Needs the Python where DeskDot is installed."""
+"""Loads the plugin once for every test, the way DeskDot does. Needs the Python where DeskDot is installed."""
 
-import importlib.util
-import sys
 from pathlib import Path
+
+from deskdot.apps import load_plugins
 
 ROOT = Path(__file__).parents[1]
 
-spec = importlib.util.spec_from_file_location("homelab", ROOT / "plugins" / "homelab.py")
-homelab = importlib.util.module_from_spec(spec)
-sys.modules["homelab"] = homelab
-spec.loader.exec_module(homelab)
+if load_plugins(ROOT / "plugins") != ["homelab"]:
+    raise ImportError("the plugin did not load, see the log above")
+
+from homelab_screens import draw, providers, rules, texts  # noqa: E402, F401

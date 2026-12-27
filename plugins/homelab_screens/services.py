@@ -1,0 +1,115 @@
+"""Uptime Kuma: the services and the internet."""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+from pydantic import Field
+
+from deskdot.engine import register
+from deskdot.gfx import Frame, scale
+from deskdot.gfx.font import measure
+
+from .base import KumaApp, KumaSettings
+from .draw import AMBER, BLUE, GREEN, RED, WHITE, heading, large, speed_text
+from .rules import DOWN, PENDING, SPEED_STALE, UP
+
+
+class StatusSettings(KumaSettings):
+    takeover: bool = Field(True, title="Take over the panel on an outage")
+
+
+class InternetSettings(KumaSettings):
+    monitor: str = Field("Internet", max_length=60, title="Monitor name in Uptime Kuma")
+    speed_url: str = Field(
+        "", max_length=120, title="Speedtest Tracker address", description="Optional: adds download and upload"
+    )
+
+
+@register
+class HomelabStatus(KumaApp):
+    id = "homelab_status"
+    name = "Homelab Status"
+    description = "Services up / total from Uptime Kuma. Takes over the panel when one goes down."
+    icon = "server"
+    category = "data"
+    Settings = StatusSettings
+    background = True
+
+    def down(self) -> list[dict[str, Any]]:
+        return [m for m in self.monitors() or [] if m["status"] == DOWN]
+
+    def wants_focus(self) -> bool:
+        return self.settings.takeover and bool(self.down())
+
+    def render(self, f: Frame, t: float) -> None:
+        ms, bad = self.monitors(), self.down()
+        if bad:
+            self._alert(f, t, bad)
+            return
+        heading(f, 1, self.tr["services"], BLUE)
+        if not ms:
+            self.no_data(f)
+            return
+        large(f, 9, f"{sum(m['status'] == UP for m in ms)}/{len(ms)}", WHITE)
+        waiting = any(m["status"] == PENDING for m in ms)
+        self.message(f, "warn" if waiting else "ok", AMBER if waiting else GREEN, y=19)
+        self.dots(f, ms)
+
+    def _alert(self, f: Frame, t: float, bad: list[dict[str, Any]]) -> None:
+        f.rect(0, 0, 32, 32, RED if int(t * 2) % 2 == 0 else scale(RED, 0.4), fill=False)
+        large(f, 5, self.tr["down"] if len(bad) == 1 else f"{len(bad)} {self.tr['many']}", RED, room=28)
+        name = bad[int(t // 8) % len(bad)]["name"]
+        w = measure(name)
+        x = (32 - w) // 2 if w <= 28 else 30 - int((t % 8) * 8) % (w + 30)
+        f.text(x, 18, name, WHITE, clip=(2, 14, 29, 28))
+
+
+@register
+class HomelabInternet(KumaApp):
+    id = "homelab_internet"
+    name = "Homelab Internet"
+    description = "Latency of one Uptime Kuma monitor, with its recent history and the last speed test."
+    icon = "wifi"
+    category = "data"
+    Settings = InternetSettings
+    uses = ("homelab_kuma", "homelab_speed")
+
+    def on_start(self) -> None:
+        super().on_start()
+        p = self.provider("homelab_speed")
+        if p is not None:
+            p.configure(self.settings.speed_url)
+
+    def speed(self) -> dict[str, float] | None:
+        p = self.provider("homelab_speed")
+        v = p.value if p is not None and self.settings.speed_url else None
+        return v if v and time.time() - v["at"] < SPEED_STALE else None
+
+    @staticmethod
+    def speeds(f: Frame, y: int, speed: dict[str, float]) -> None:
+        """Download on the left half, upload on the right, each with its triangle."""
+        for x0, key, color, base, tip in ((0, "down", BLUE, 1, 3), (17, "up", AMBER, 2, 1)):
+            text = speed_text(speed[key])
+            x = x0 + (11 - measure(text, "tiny")) // 2
+            f.rect(x, y + base, 3, 2, color)
+            f.set(x + 1, y + tip, color)
+            f.text(x + 4, y, text, WHITE)
+
+    def render(self, f: Frame, t: float) -> None:
+        heading(f, 1, self.tr["net"], BLUE)
+        m = self.monitor()
+        if self.monitors() is None:
+            self.no_data(f)
+        elif m is None:
+            self.message(f, "missing")
+        elif m["status"] == DOWN:
+            f.text_center(14, self.tr["down"], RED, font="small")
+        else:
+            f.text_center(9, "--" if m["ping"] is None else f"{m['ping']:.0f}MS", WHITE, font="small")
+            speed = self.speed()
+            y, h = (18, 6) if speed else (19, 12)
+            f.sparkline(1, y, 30, h, m["history"][-30:], GREEN, fill=scale(GREEN, 0.3))
+            if speed:
+                self.speeds(f, 26, speed)
