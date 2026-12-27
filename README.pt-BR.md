@@ -40,6 +40,11 @@ Feche o app do celular: quem precisa ficar conectado à tela é o DeskDot.
    (`http://kuma.local:3001`), o slug da página (a parte depois de `/status/`) e o idioma.
 4. Coloque as telas na playlist e dê play.
 
+Um monitor novo aparece sozinho quando você o coloca nessa página de status do Uptime Kuma. Cabem 48 pontinhos; acima
+disso, a contagem e os alertas continuam funcionando.
+
+Para atualizar, troque o `plugins/homelab.py` pela versão nova e reinicie o DeskDot. Suas configurações ficam.
+
 ### Downloads e Watching (opcional)
 
 Preencha no painel o endereço e a chave de API de cada uma:

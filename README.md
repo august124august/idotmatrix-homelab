@@ -40,6 +40,11 @@ Close the phone app: DeskDot has to hold the panel's connection.
    (`http://kuma.local:3001`) and the status page slug (the part after `/status/`).
 4. Add the screens to the playlist and press play.
 
+A new monitor shows up on its own once you add it to that status page in Uptime Kuma. There is room for 48 dots; above
+that, the count and the alerts still work.
+
+To update, replace `plugins/homelab.py` with the new version and restart DeskDot. Your settings are kept.
+
 ### Downloads and Watching (optional)
 
 Set the address and the API key of each one in the studio:
