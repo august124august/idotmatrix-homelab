@@ -1,0 +1,6 @@
+[Unit]
+Description=Tell Uptime Kuma how the disks are
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/disk-alert.sh

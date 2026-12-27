@@ -2,13 +2,14 @@
 
 import json
 import os
+import random
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from plugin import ROOT
+from plugin import ROOT, draw, rules
 
 SMART = "SMART overall-health self-assessment test result: PASSED\n"
 CLEAN = {"ok": True, "life": None, "bad": 0, "new": 0, "spin": 0, "events": 0, "pending": 0, "offline": 0}
@@ -29,9 +30,9 @@ class Machine(unittest.TestCase):
         # `-o NAME,TYPE,TRAN` lists the disks, `-o SERIAL /dev/x` names one
         self.tool("lsblk", 'case "$2" in SERIAL) cat "$ROOT/serial/${3##*/}";; *) cat "$ROOT/lsblk";; esac')
         self.write("lsblk")
-        for script in ("disk-health.sh", "host-metrics.sh"):
+        for script in ("disk-health.sh", "host-metrics.sh", "disk-alert.sh"):
             text = (ROOT / "scripts" / script).read_text()
-            for real in ("/sys/", "/proc/", "/run/"):
+            for real in ("/sys/", "/proc/", "/run/", "/etc/"):
                 text = text.replace(real, f"{self.root}{real}")
             self.write(script, text).chmod(0o755)
 
@@ -44,9 +45,12 @@ class Machine(unittest.TestCase):
     def tool(self, name, script):
         self.write(f"bin/{name}", f"#!/bin/sh\n{script}\n").chmod(0o755)
 
-    def run_script(self, name, *args):
+    def start(self, name, *args):
         env = {**os.environ, "ROOT": str(self.root), "PATH": f"{self.root}/bin:{os.environ['PATH']}"}
-        done = subprocess.run(["sh", self.root / name, *args], env=env, capture_output=True, text=True, timeout=30)
+        return subprocess.run(["sh", self.root / name, *args], env=env, capture_output=True, text=True, timeout=30)
+
+    def run_script(self, name, *args):
+        done = self.start(name, *args)
         self.assertEqual((done.returncode, done.stderr), (0, ""))
         return json.loads(done.stdout)
 
@@ -169,6 +173,66 @@ class HostMetrics(Machine):
         health("printf '[{'; exit 1")
         self.assertIsNone(disks())
         self.assertEqual(sorted(p.name for p in saved.parent.iterdir()), ["homelab-disks.json", "keep"])
+
+
+class DiskAlert(Machine):
+    def setUp(self):
+        super().setUp()
+        self.write("etc/homelab-disk-alert", "http://kuma/api/push/secret?status=up&msg=OK&ping=\n")
+        self.tool("sleep", 'echo "$1" >> "$ROOT/slept"')
+        self.tool("curl", 'cat >> "$ROOT/curl"; for a; do echo "$a"; done >> "$ROOT/curl"; exit "${CURL:-0}"')
+
+    def alert(self, disks, *args):
+        """What the script says when disk-health.sh finds these disks."""
+        self.write("disk-health.sh", f"#!/bin/sh\necho '{json.dumps(disks, separators=(',', ':'))}'\n").chmod(0o755)
+        for old in ("curl", "slept"):
+            (self.root / old).unlink(missing_ok=True)
+        done = self.start("disk-alert.sh", *args)
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        status, text = done.stdout.strip().split(" ", 1)
+        sent = (self.root / "curl").read_text().splitlines()
+        self.assertEqual(sent[0], 'url = "http://kuma/api/push/secret"')
+        self.assertIn(f"status={status}", sent)
+        self.assertIn(f"msg={text}", sent)
+        self.assertNotIn("secret", "".join(sent[1:]))
+        # it looks again before saying down, except in a test
+        self.assertEqual((self.root / "slept").exists(), status == "down" and not args)
+        return status, text
+
+    def test_messages(self):
+        hd, ssd = {"type": "HD", **CLEAN}, {"type": "SSD", **CLEAN, "life": 98}
+        gone = {"type": "HD", "ok": False, "gone": True}
+        self.assertEqual(self.alert([{**hd, "bad": 6, "spin": 10}, ssd]), ("up", "HD 65%; SSD 98%"))
+        self.assertEqual(self.alert([{**hd, "bad": 7, "new": 1}, ssd]), ("down", "HD 93%: 1 new bad sectors"))
+        self.assertEqual(self.alert([gone, {**ssd, "life": 9}]), ("down", "HD is missing; SSD 9%: worn out"))
+        self.assertEqual(self.alert([{**hd, "ok": None}]), ("down", "HD does not answer"))
+        self.assertEqual(self.alert([{**hd, "ok": False, "pending": 2}])[1], "HD 98%: failed SMART, 2 pending sectors")
+        self.assertEqual(self.alert([]), ("down", "could not read the disks"))
+        self.assertEqual(self.alert([hd], "test"), ("down", "test, ignore it"))
+
+    def test_same_rule_as_the_panel(self):
+        rnd = random.Random(1)
+        few = {k: (0, 0, 0, 1, 7, 40, 600, 70000) for k in ("bad", "new", "spin", "events", "pending", "offline")}
+        disks = [
+            {"type": "HD", "ok": rnd.random() < 0.9, "life": None, **{k: rnd.choice(v) for k, v in few.items()}}
+            for _ in range(40)
+        ]
+        disks += [{**d, "type": "SSD", "life": rnd.randint(0, 100)} for d in disks]
+        for d in disks:
+            status, text = self.alert([d])
+            self.assertEqual(status == "down", rules.disk_color(d) == draw.RED, d)
+            self.assertIn(f"{d['type']} {rules.disk_health(d)}%", text, d)
+
+    def test_needs_an_address(self):
+        (self.root / "etc/homelab-disk-alert").unlink()
+        done = self.start("disk-alert.sh")
+        self.assertEqual((done.returncode, done.stdout), (1, ""))
+        self.assertIn("homelab-disk-alert", done.stderr)
+
+    def test_says_when_kuma_refuses(self):
+        self.tool("curl", "exit 22")
+        done = self.start("disk-alert.sh", "test")
+        self.assertEqual((done.returncode, done.stdout), (1, ""))
 
 
 if __name__ == "__main__":

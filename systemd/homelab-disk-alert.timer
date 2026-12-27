@@ -1,0 +1,9 @@
+[Unit]
+Description=Check the disks every hour
+
+[Timer]
+OnBootSec=6min
+OnUnitActiveSec=1h
+
+[Install]
+WantedBy=timers.target
