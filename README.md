@@ -95,6 +95,10 @@ The history is kept in memory, so "above its last hour" needs 20 minutes of data
 
 The DeskDot studio has no login. Keep it on `127.0.0.1` or a network you trust.
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Credits
 
 The panel engine is [DeskDot](https://github.com/shivpatel2468/idotmatrix) (MIT). This is an independent project, not

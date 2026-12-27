@@ -96,6 +96,10 @@ O histórico fica na memória, então "acima da última hora" precisa de 20 minu
 
 O painel do DeskDot não tem login. Deixe em `127.0.0.1` ou numa rede em que você confia.
 
+## Contribuir
+
+Veja o [CONTRIBUTING.md](CONTRIBUTING.md) (em inglês; issues em português são bem-vindas).
+
 ## Créditos
 
 O motor da tela é o [DeskDot](https://github.com/shivpatel2468/idotmatrix) (MIT). Este projeto é independente, sem
