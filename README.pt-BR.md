@@ -4,6 +4,8 @@
 
 O estado do seu servidor caseiro numa tela Bluetooth iDotMatrix 32x32. É um plugin para o [DeskDot](https://github.com/shivpatel2468/idotmatrix).
 
+![Foto da tela mostrando serviços, relógio, duas máquinas e clima](docs/panel.jpg)
+
 ![Relógio, serviços, internet, duas máquinas, uma máquina, clima, downloads, assistindo, internet lenta, servidor quente, um serviço fora, dois serviços fora](docs/screens.png)
 
 | Tela | Mostra |

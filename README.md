@@ -4,6 +4,8 @@
 
 Your homelab status on a 32x32 iDotMatrix Bluetooth panel. A plugin for [DeskDot](https://github.com/shivpatel2468/idotmatrix).
 
+![Photo of the panel showing services, clock, two hosts and weather](docs/panel.jpg)
+
 ![Clock, status, internet, two hosts, one host, weather, downloads, watching, slow internet, hot server, one service down, two services down](docs/screens.png)
 
 | Screen | Shows |
