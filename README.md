@@ -4,13 +4,16 @@
 
 Your homelab status on a 32x32 iDotMatrix Bluetooth panel. A plugin for [DeskDot](https://github.com/shivpatel2468/idotmatrix).
 
-![Status, internet, host, downloads, watching, one service down, two services down](docs/screens.png)
+![Clock, status, internet, two hosts, one host, weather, downloads, watching, one service down, two services down](docs/screens.png)
 
 | Screen | Shows |
 | --- | --- |
+| Homelab Clock | date, time, temperature outside and one dot per service |
 | Homelab Status | services up / total from Uptime Kuma, one dot per service |
 | Homelab Internet | latency of one Kuma monitor and its recent history |
 | Homelab Host | CPU, RAM, disk and temperature of a server |
+| Homelab Two Hosts | the same numbers of two servers side by side |
+| Homelab Weather | DeskDot's weather, with the condition in your language |
 | Homelab Downloads | what qBittorrent is downloading, speed and progress |
 | Homelab Watching | who is watching Jellyfin, and what |
 
@@ -32,7 +35,7 @@ Close the phone app: DeskDot has to hold the panel's connection.
 
 1. Install DeskDot by following its own instructions.
 2. Copy `plugins/homelab.py` into DeskDot's `plugins/` folder and restart it.
-3. In the DeskDot studio, open **Homelab Status** and **Homelab Internet** and set the Uptime Kuma address
+3. In the DeskDot studio, open **Homelab Status**, **Homelab Internet** and **Homelab Clock** and set the Uptime Kuma address
    (`http://kuma.local:3001`) and the status page slug (the part after `/status/`).
 4. Add the screens to the playlist and press play.
 
@@ -66,8 +69,8 @@ To send it from another Linux server over SSH:
    `/etc/systemd/system/` and run `systemctl enable --now homelab-metrics.timer`.
 6. In the studio, set the JSON file of **Homelab Host** to `/var/lib/homelab/host.json`.
 
-For more servers, use one key and one JSON file each, and add **Homelab Host** to the playlist once per server with its
-own file and **Server name**.
+For more servers, use one key and one JSON file each. **Homelab Two Hosts** shows two of them side by side. You can also
+add **Homelab Host** to the playlist once per server with its own file and **Server name**.
 
 ## Running DeskDot in a Proxmox VM
 

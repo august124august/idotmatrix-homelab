@@ -1,9 +1,12 @@
 """Homelab screens for DeskDot (iDotMatrix 32x32).
 
-Five apps:
+Eight apps:
   homelab_status    services up / total from an Uptime Kuma public status page; takes over the panel on an outage
   homelab_internet  latency of one Kuma monitor, with a sparkline
   homelab_host      CPU / RAM / disk / temperature of a server, read from a small JSON file
+  homelab_hosts     the same numbers of two servers side by side
+  homelab_clock     date, time, temperature outside and one dot per service
+  homelab_weather   DeskDot's weather screen with translated conditions
   homelab_downloads what qBittorrent is downloading (API key); skipped in the playlist when idle
   homelab_watching  who is watching Jellyfin (API key); skipped in the playlist when nobody is
 
@@ -23,6 +26,7 @@ from urllib.parse import quote
 from pydantic import Field
 
 from deskdot import providers
+from deskdot.apps.weather import Weather, WeatherSettings, temp_color
 from deskdot.engine import App, AppSettings, Choice, register
 from deskdot.gfx import Frame, draw_marquee, scale
 from deskdot.gfx.font import measure
@@ -42,6 +46,16 @@ TEXT = {
         "services": "SERVIDOR", "ok": "TUDO OK", "down": "CAIU", "many": "FORA", "idle": "NADA", "key": "S/ CHAVE", "badkey": "CHAVE X", "downloads": "BAIXANDO", "watching": "VENDO", "net": "INTERNET",
         "nodata": "S/ DADO", "setup": "POR URL", "disk": "HD", "warn": "ATENCAO", "missing": "NAO TEM",
     },
+}  # fmt: skip
+
+DAYS = {
+    "en": ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"),
+    "pt": ("SEG", "TER", "QUA", "QUI", "SEX", "SAB", "DOM"),
+}
+CONDITIONS_PT = {
+    "CLEAR": "LIMPO", "FAIR": "LIMPO", "PARTLY": "PARCIAL", "CLOUDY": "NUBLADO", "FOG": "NEBLINA",
+    "DRIZZLE": "GAROA", "ICY": "GELO", "RAIN": "CHUVA", "HEAVY": "FORTE", "SNOW": "NEVE",
+    "SHOWER": "PANCADA", "STORM": "TEMPORAL",
 }  # fmt: skip
 
 
@@ -248,13 +262,23 @@ class InternetSettings(KumaSettings):
     monitor: str = Field("Internet", max_length=60, title="Monitor name in Uptime Kuma")
 
 
-class HostSettings(HomelabSettings):
-    title: str = Field("", max_length=8, title="Server name", description="Shown on top; empty = bars instead")
-    path: str = Field("data/host.json", max_length=80, title="JSON file")
+class LimitSettings(HomelabSettings):
     warn: int = Field(80, ge=10, le=100, title="Amber above (%)")
     crit: int = Field(92, ge=10, le=100, title="Red above (%)")
     temp_warn: int = Field(75, ge=30, le=110, title="Temperature: amber above")
     temp_crit: int = Field(88, ge=30, le=110, title="Temperature: red above")
+
+
+class HostSettings(LimitSettings):
+    title: str = Field("", max_length=8, title="Server name", description="Shown on top; empty = bars instead")
+    path: str = Field("data/host.json", max_length=80, title="JSON file")
+
+
+class HostsSettings(LimitSettings):
+    title: str = Field("A", max_length=3, title="First server: short name")
+    path: str = Field("data/a.json", max_length=80, title="First server: JSON file")
+    title2: str = Field("B", max_length=3, title="Second server: short name")
+    path2: str = Field("data/b.json", max_length=80, title="Second server: JSON file")
 
 
 def lookup(app: App, name: str) -> Any:
@@ -287,6 +311,15 @@ class KumaApp(App):
     @property
     def tr(self) -> dict[str, str]:
         return TEXT[self.settings.lang]
+
+    def dots(self, f: Frame, ms: list[dict[str, Any]]) -> None:
+        """One dot per service, up to three rows at the bottom."""
+        colors = {UP: GREEN, DOWN: RED, PENDING: AMBER, MAINTENANCE: BLUE}
+        for r in range(0, min(len(ms), 48), 16):
+            row = ms[r : r + 16]
+            x0 = (32 - (len(row) * 2 - 1)) // 2
+            for i, m in enumerate(row):
+                f.set(x0 + i * 2, 27 + r // 8, colors.get(m["status"], GREY))
 
 
 @register
@@ -323,15 +356,7 @@ class HomelabStatus(KumaApp):
         count = f"{sum(m['status'] == UP for m in ms)}/{len(ms)}"
         f.text_center(9, count, WHITE, font="small" if measure(count, "small") <= 32 else "tiny")
         f.text_center(19, tr["warn"] if waiting else tr["ok"], AMBER if waiting else GREEN)
-        self._dots(f, ms)
-
-    def _dots(self, f: Frame, ms: list[dict[str, Any]]) -> None:
-        colors = {UP: GREEN, PENDING: AMBER, MAINTENANCE: BLUE}
-        for r in range(0, min(len(ms), 48), 16):
-            row = ms[r : r + 16]
-            x0 = (32 - (len(row) * 2 - 1)) // 2
-            for i, m in enumerate(row):
-                f.set(x0 + i * 2, 27 + r // 8, colors.get(m["status"], GREY))
+        self.dots(f, ms)
 
     def _alert(self, f: Frame, t: float, bad: list[dict[str, Any]]) -> None:
         f.rect(0, 0, 32, 32, RED if int(t * 2) % 2 == 0 else scale(RED, 0.4), fill=False)
@@ -368,56 +393,134 @@ class HomelabInternet(KumaApp):
             f.sparkline(1, 19, 30, 12, m["history"][-30:], GREEN, fill=scale(GREEN, 0.3))
 
 
+class HostApp(App):
+    uses = ("homelab_hostfile",)
+    fps = 1.0
+
+    def paths(self) -> list[str]:
+        return [self.settings.path]
+
+    def on_start(self) -> None:
+        p = lookup(self, "homelab_hostfile")
+        if p is not None:
+            for path in self.paths():
+                p.want(path)
+
+    def on_settings(self) -> None:
+        self.on_start()
+
+    def data(self, path: str) -> dict[str, Any] | None:
+        p = lookup(self, "homelab_hostfile")
+        d = (p.value or {}).get(path) if p is not None else None
+        return d if d and time.time() - d["_at"] <= STALE_AFTER else None
+
+    def rows(self) -> tuple[tuple[str, str], ...]:
+        return (("CPU", "cpu"), ("RAM", "ram"), (TEXT[self.settings.lang]["disk"], "disk"), ("TMP", "temp"))
+
+    def color(self, key: str, v: float) -> tuple[int, int, int]:
+        s = self.settings
+        warn, crit = (s.temp_warn, s.temp_crit) if key == "temp" else (s.warn, s.crit)
+        return RED if v >= crit else AMBER if v >= warn else GREEN
+
+
 @register
-class HomelabHost(App):
+class HomelabHost(HostApp):
     id = "homelab_host"
     name = "Homelab Host"
     description = "CPU, RAM, disk and temperature of a server, from a small JSON file."
     icon = "cpu"
     category = "data"
-    uses = ("homelab_hostfile",)
-    fps = 1.0
     Settings = HostSettings
 
-    def on_start(self) -> None:
-        p = lookup(self, "homelab_hostfile")
-        if p is not None:
-            p.want(self.settings.path)
-
-    def on_settings(self) -> None:
-        self.on_start()
-
-    def _data(self) -> dict[str, Any] | None:
-        p = lookup(self, "homelab_hostfile")
-        d = (p.value or {}).get(self.settings.path) if p is not None else None
-        return d if d and time.time() - d["_at"] <= STALE_AFTER else None
-
     def render(self, f: Frame, t: float) -> None:
-        s, d, tr = self.settings, self._data(), TEXT[self.settings.lang]
+        d, title = self.data(self.settings.path), plain(self.settings.title)
         if d is None:
-            f.text_center(1, plain(s.title) or "HOST", BLUE)
-            f.text_center(14, tr["nodata"], AMBER)
+            f.text_center(1, title or "HOST", BLUE)
+            f.text_center(14, TEXT[self.settings.lang]["nodata"], AMBER)
             return
-        rows = (
-            ("CPU", d.get("cpu"), s.warn, s.crit),
-            ("RAM", d.get("ram"), s.warn, s.crit),
-            (tr["disk"], d.get("disk"), s.warn, s.crit),
-            ("TMP", d.get("temp"), s.temp_warn, s.temp_crit),
-        )
-        title = plain(s.title)
         if title:
             f.text_center(0, title, BLUE)
         top, step = (8, 6) if title else (0, 8)
-        for i, (label, v, warn, crit) in enumerate(rows):
-            y = top + i * step
+        for i, (label, key) in enumerate(self.rows()):
+            y, v = top + i * step, d.get(key)
             f.text(0, y, label, GREY)
             if not isinstance(v, (int, float)):
                 f.text_right(31, y, "--", GREY)
                 continue
-            color = RED if v >= crit else AMBER if v >= warn else GREEN
-            f.text_right(31, y, f"{v:.0f}", color if title else WHITE)
+            f.text_right(31, y, f"{v:.0f}", self.color(key, v) if title else WHITE)
             if not title:
-                f.bar(0, y + 6, 32, 1, v / 100, color, track=TRACK)
+                f.bar(0, y + 6, 32, 1, v / 100, self.color(key, v), track=TRACK)
+
+
+@register
+class HomelabHosts(HostApp):
+    id = "homelab_hosts"
+    name = "Homelab Two Hosts"
+    description = "CPU, RAM, disk and temperature of two servers side by side."
+    icon = "server-cog"
+    category = "data"
+    Settings = HostsSettings
+
+    def paths(self) -> list[str]:
+        return [self.settings.path, self.settings.path2]
+
+    def render(self, f: Frame, t: float) -> None:
+        for i, (label, _) in enumerate(self.rows()):
+            f.text(0, 8 + i * 6, label[0], GREY)
+        s = self.settings
+        for right, title, path in ((18, s.title, s.path), (31, s.title2, s.path2)):
+            d = self.data(path)
+            f.text_right(right, 0, plain(title), BLUE if d else AMBER)
+            for i, (_, key) in enumerate(self.rows()):
+                v = (d or {}).get(key)
+                known = isinstance(v, (int, float))
+                text, color = (f"{v:.0f}", self.color(key, v)) if known else ("--", GREY if d else AMBER)
+                f.text_right(right, 8 + i * 6, text, color)
+
+
+@register
+class HomelabClock(KumaApp):
+    id = "homelab_clock"
+    name = "Homelab Clock"
+    description = "Date, time, temperature outside and one dot per Uptime Kuma service."
+    icon = "clock"
+    category = "time"
+    uses = ("homelab_kuma", "weather")
+    fps = 2.0
+    Settings = KumaSettings
+
+    def render(self, f: Frame, t: float) -> None:
+        now = time.localtime()
+        f.text_center(1, f"{DAYS[self.settings.lang][now.tm_wday]} {now.tm_mday}", GREY)
+        clock = f"{now.tm_hour:02d}:{now.tm_min:02d}"
+        f.text_center(9, clock, WHITE, font="small")
+        w = lookup(self, "weather")
+        if w is not None and w.value and w.age < 3 * 3600:
+            temp, unit = w.value["temp"], w.value["unit"]
+            f.text_center(19, f"{temp}°{unit}", temp_color(temp, unit))
+        ms = self.monitors()
+        if ms:
+            self.dots(f, ms)
+        elif self.settings.url:
+            f.hline(8, 28, 16, AMBER)  # no news from Uptime Kuma
+
+
+class TranslatedWeatherSettings(WeatherSettings):
+    lang: str = Choice("en", {"en": "English", "pt": "Portugues"}, title="Language")
+
+
+@register
+class HomelabWeather(Weather):
+    id = "homelab_weather"
+    name = "Homelab Weather"
+    description = "DeskDot's animated weather, with the condition in your language."
+    Settings = TranslatedWeatherSettings
+
+    def _data(self) -> tuple[Any, dict[str, Any] | None]:
+        p, d = super()._data()
+        if d and self.settings.lang == "pt":
+            d = {**d, "label": CONDITIONS_PT.get(d["label"], d["label"])}
+        return p, d
 
 
 def short_speed(bps: float) -> str:
