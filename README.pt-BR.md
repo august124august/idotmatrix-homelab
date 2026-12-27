@@ -15,6 +15,7 @@ O estado do seu servidor caseiro numa tela Bluetooth iDotMatrix 32x32. É um plu
 | Homelab Internet | ping de um monitor do Kuma e o histórico recente; se quiser, o último download e upload |
 | Homelab Host | CPU, RAM, disco e temperatura de um servidor |
 | Homelab Two Hosts | os mesmos números de dois servidores lado a lado |
+| Homelab Disks | saúde de cada disco em %, por servidor; toma a tela quando um está falhando |
 | Homelab Weather | o clima do DeskDot com a condição no seu idioma |
 | Homelab Anomaly | uso, temperatura ou ping alto ou fora do comum, só enquanto durar |
 | Homelab Downloads | o que o qBittorrent está baixando, velocidade e progresso |
@@ -86,6 +87,21 @@ Para enviar de outro servidor Linux por SSH:
 
 Para mais servidores, use uma chave e um JSON para cada um. A **Homelab Two Hosts** mostra dois lado a lado. Também dá
 para colocar a **Homelab Host** na playlist uma vez por servidor, com o arquivo e o nome (**Server name**) dele.
+
+### Saúde dos discos (opcional)
+
+Em cada servidor que envia os números, instale o `smartmontools` e copie o `scripts/disk-health.sh` para a pasta do
+`host-metrics.sh`. Na **Homelab Disks**, aponte para os mesmos JSON da **Homelab Two Hosts**.
+
+- **SSD**: a vida que resta, informada pelo próprio disco.
+- **HD**: ele não informa, então é calculada pelos defeitos com a
+  [tabela publicada pelo Hard Disk Sentinel](https://www.hdsentinel.com/help/en/52_cond.html).
+- **Amarelo**: HD abaixo de 80%, SSD com 20% ou menos ou com defeito novo, ou disco que não responde.
+- **Vermelho**, e toma a tela: reprovado no SMART, disco que sumiu, HD abaixo de 50% ou com setor ruim novo ou pendente,
+  ou SSD com 10% ou menos.
+
+Tirou um disco, ou aceita os setores ruins novos? Apague o arquivo dele em `/var/lib/homelab-disks` no servidor. Discos
+USB são ignorados. É uma estimativa: tenha backup.
 
 ### Anomaly (opcional)
 

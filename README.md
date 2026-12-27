@@ -15,6 +15,7 @@ Your homelab status on a 32x32 iDotMatrix Bluetooth panel. A plugin for [DeskDot
 | Homelab Internet | latency of one Kuma monitor and its recent history; optionally the last download and upload |
 | Homelab Host | CPU, RAM, disk and temperature of a server |
 | Homelab Two Hosts | the same numbers of two servers side by side |
+| Homelab Disks | health of every disk in %, by server; takes over the panel when one is failing |
 | Homelab Weather | DeskDot's weather, with the condition in your language |
 | Homelab Anomaly | high or unusual load, heat or latency, only while it lasts |
 | Homelab Downloads | what qBittorrent is downloading, speed and progress |
@@ -85,6 +86,21 @@ To send it from another Linux server over SSH:
 
 For more servers, use one key and one JSON file each. **Homelab Two Hosts** shows two of them side by side. You can also
 add **Homelab Host** to the playlist once per server with its own file and **Server name**.
+
+### Disk health (optional)
+
+On each server that sends its numbers, install `smartmontools` and copy `scripts/disk-health.sh` next to
+`host-metrics.sh`. In **Homelab Disks**, point to the same JSON files as **Homelab Two Hosts**.
+
+- **SSD**: the life left, as the disk reports it.
+- **Hard drive**: they do not report it, so it is worked out from the defects with
+  [Hard Disk Sentinel's published table](https://www.hdsentinel.com/help/en/52_cond.html).
+- **Amber**: a hard drive below 80%, an SSD at 20% or less or with new defects, or a disk that does not answer.
+- **Red**, and takes over the panel: SMART failed, a disk is missing, a hard drive below 50% or with new or pending bad
+  sectors, or an SSD at 10% or less.
+
+Took out a disk, or accept its new bad sectors? Delete its file in `/var/lib/homelab-disks` on the server. USB disks are
+ignored. This is an estimate: keep backups.
 
 ### Anomaly (optional)
 

@@ -107,6 +107,42 @@ class SpeedRules(unittest.TestCase):
             self.assertLessEqual(homelab.measure(text, "tiny"), 11, text)
 
 
+class DiskRules(unittest.TestCase):
+    HD = {"type": "HD", "ok": True, "life": None, "bad": 6, "new": 0, "spin": 10, "events": 0, "pending": 0, "offline": 0}
+    SSD = {**HD, "type": "SSD", "life": 98, "bad": 0, "spin": 0}
+
+    def check(self, disk, health, color, **change):
+        d = {**disk, **change}
+        self.assertEqual((homelab.disk_health(d), homelab.disk_color(d)), (health, color), change)
+
+    def test_published_examples(self):
+        clean = {**self.HD, "bad": 0, "spin": 0}
+        self.assertEqual(homelab.disk_health(clean), 100)
+        self.assertEqual(homelab.disk_health({**clean, "bad": 2}), 98)
+        self.assertEqual(homelab.disk_health({**clean, "bad": 2, "pending": 5}), 95)
+        self.assertEqual(homelab.disk_health({**clean, "offline": 512}), 30)
+
+    def test_hard_drive(self):
+        self.check(self.HD, 97, homelab.GREEN, bad=3, spin=0)
+        self.check(self.HD, 65, homelab.AMBER)
+        self.check(self.HD, 65, homelab.RED, bad=7, new=1)
+        self.check(self.HD, 65, homelab.RED, pending=1)
+        self.check(self.HD, 28, homelab.RED, bad=500, spin=2)
+        self.check(self.HD, 65, homelab.RED, ok=False)
+
+    def test_ssd(self):
+        self.check(self.SSD, 98, homelab.GREEN)
+        self.check(self.SSD, 98, homelab.AMBER, bad=1, new=1)
+        self.check(self.SSD, 20, homelab.AMBER, life=20)
+        self.check(self.SSD, 10, homelab.RED, life=10)
+        self.check(self.SSD, 100, homelab.GREEN, life=None)
+
+    def test_silent_and_missing(self):
+        self.check(self.HD, None, homelab.AMBER, ok=None)
+        gone = {"type": "HD", "ok": False, "gone": True}
+        self.assertEqual((homelab.disk_health(gone), homelab.disk_color(gone)), (None, homelab.RED))
+
+
 class Texts(unittest.TestCase):
     def test_every_text_fits_the_panel(self):
         texts = [t for lang in homelab.TEXT.values() for t in lang.values()] + list(homelab.CONDITIONS_PT.values())

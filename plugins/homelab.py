@@ -1,10 +1,11 @@
 """Homelab screens for DeskDot (iDotMatrix 32x32).
 
-Nine apps:
+Ten apps:
   homelab_status    services up / total from an Uptime Kuma public status page; takes over the panel on an outage
   homelab_internet  latency of one Kuma monitor, with a sparkline; optionally the last Speedtest Tracker result
   homelab_host      CPU / RAM / disk / temperature of a server, read from a small JSON file
   homelab_hosts     the same numbers of two servers side by side
+  homelab_disks     health of every disk in %, by server; takes over the panel when one is failing
   homelab_anomaly   high or unusual load, heat or latency; only in the playlist while something is off
   homelab_clock     date, time, temperature outside and one dot per service
   homelab_weather   DeskDot's weather screen with translated conditions
@@ -44,16 +45,20 @@ SPEED_STALE = 26 * 3600.0  # an older speed test is not worth showing
 SUSTAIN = 180.0  # seconds a value must stay high before it counts as an anomaly
 BASELINE = 3600.0  # "normal" is the median of this many seconds
 BASELINE_MIN = 1200.0  # do not judge "unusual" with less history than this
+# Hard drives do not report their health. Hard Disk Sentinel's published default table: every defect takes
+# weight % each, up to limit %, and what is left of each one multiplies. https://www.hdsentinel.com/help/en/52_cond.html
+# Its seek error rate is left out: Seagate packs other numbers into it.
+DISK_WEIGHTS = {"bad": (1, 70), "spin": (3, 60), "events": (0.6, 30), "pending": (0.6, 48), "offline": (1, 70)}
 UNUSUAL = {"cpu": 40, "ram": 25, "temp": 15}  # this far above normal is unusual, even below the limits
 
 TEXT = {
     "en": {
         "services": "SERVER", "ok": "ALL OK", "down": "DOWN", "many": "DOWN", "idle": "IDLE", "key": "SET KEY", "badkey": "BAD KEY", "downloads": "TORRENT", "watching": "WATCHING", "net": "INTERNET",
-        "nodata": "NO DATA", "setup": "SET URL", "disk": "DSK", "warn": "CHECK", "missing": "NOT FND",
+        "nodata": "NO DATA", "setup": "SET URL", "disk": "DSK", "warn": "CHECK", "missing": "NOT FND", "failed": "FAIL", "gone": "GONE",
     },
     "pt": {
         "services": "SERVIDOR", "ok": "TUDO OK", "down": "CAIU", "many": "FORA", "idle": "NADA", "key": "S/ CHAVE", "badkey": "CHAVE X", "downloads": "BAIXANDO", "watching": "VENDO", "net": "INTERNET",
-        "nodata": "S/ DADO", "setup": "POR URL", "disk": "HD", "warn": "ATENCAO", "missing": "NAO TEM",
+        "nodata": "S/ DADO", "setup": "POR URL", "disk": "HD", "warn": "ATENCAO", "missing": "NAO TEM", "failed": "ERRO", "gone": "FORA",
     },
 }  # fmt: skip
 
@@ -232,6 +237,30 @@ def ping_anomaly(history: list[float]) -> dict[str, Any] | None:
     return {"key": "ping", "value": recent, "normal": normal, "red": False}
 
 
+def disk_health(d: dict[str, Any]) -> int | None:
+    """0-100: the life an SSD reports, else worked out from the defects. None when the disk does not answer."""
+    if d.get("gone") or d.get("ok") is None:
+        return None
+    if d.get("life") is not None:
+        return int(d["life"])
+    health = 100.0
+    for key, (weight, limit) in DISK_WEIGHTS.items():
+        health *= 1 - min((int(d.get(key) or 0) & 0xFFFF) * weight, limit) / 100
+    return int(health + 1e-6)
+
+
+def disk_color(d: dict[str, Any]) -> tuple[int, int, int]:
+    """Red = act now, amber = keep an eye on it. On a hard drive, any new defect is red."""
+    health, worse = disk_health(d), bool(d.get("new") or d.get("pending"))
+    if d.get("ok") is False:
+        return RED
+    if health is None:
+        return AMBER
+    if d.get("life") is not None:  # wear is slow and expected
+        return RED if health <= 10 else AMBER if health <= 20 or worse else GREEN
+    return RED if health < 50 or worse else AMBER if health < 80 else GREEN
+
+
 class KeyedProvider(Provider[dict[str, Any]]):
     """One JSON endpoint behind an API key. The key only travels in a header, never in the URL or the log."""
 
@@ -399,6 +428,14 @@ class HostsSettings(LimitSettings):
     path: str = Field("data/a.json", max_length=80, title="First server: JSON file")
     title2: str = Field("B", max_length=3, title="Second server: short name")
     path2: str = Field("data/b.json", max_length=80, title="Second server: JSON file")
+
+
+class DisksSettings(HomelabSettings):
+    title: str = Field("A", max_length=8, title="First server: name")
+    path: str = Field("data/a.json", max_length=80, title="First server: JSON file")
+    title2: str = Field("B", max_length=8, title="Second server: name")
+    path2: str = Field("", max_length=80, title="Second server: JSON file", description="Empty = only one server")
+    takeover: bool = Field(True, title="Take over the panel when a disk is failing")
 
 
 def lookup(app: App, name: str) -> Any:
@@ -622,6 +659,77 @@ class HomelabHosts(HostApp):
                 known = isinstance(v, (int, float))
                 text, color = (f"{v:.0f}", self.color(key, v)) if known else ("--", GREY if d else AMBER)
                 f.text_right(right, 8 + i * 6, text, color)
+
+
+@register
+class HomelabDisks(HostApp):
+    id = "homelab_disks"
+    name = "Homelab Disks"
+    description = "Health of every disk in %, by server. Takes over the panel when one is failing."
+    icon = "hard-drive"
+    category = "data"
+    Settings = DisksSettings
+    seconds = 5  # per page, when they do not fit together
+
+    def hosts(self) -> list[tuple[str, str]]:
+        s = self.settings
+        return [(plain(t), p) for t, p in ((s.title, s.path), (s.title2, s.path2)) if p]
+
+    def paths(self) -> list[str]:
+        return [p for _, p in self.hosts()]
+
+    def disks(self, path: str) -> list[dict[str, Any]] | None:
+        found = (self.data(path) or {}).get("disks")
+        return sorted(found, key=lambda d: d["type"]) if isinstance(found, list) else None
+
+    def watches_focus(self) -> bool:
+        self.on_start()
+        return self.settings.takeover
+
+    def wants_focus(self) -> bool:
+        return self.settings.takeover and any(disk_color(d) == RED for p in self.paths() for d in self.disks(p) or [])
+
+    def pages(self) -> list[list[tuple[str, list[tuple[str, dict[str, Any]]] | None]]]:
+        """[[(server, [(label, disk)])]]: everything on one page when it fits, else four disks per page."""
+        blocks = []
+        for title, path in self.hosts():
+            disks = self.disks(path)
+            rows = None
+            if disks is not None:
+                kinds = [d["type"] for d in disks]
+                rows = [
+                    (k if kinds.count(k) == 1 else f"{k}{kinds[: i + 1].count(k)}", d)
+                    for i, (k, d) in enumerate(zip(kinds, disks, strict=True))
+                ]
+            blocks.append((title, rows))
+        if sum(1 + max(1, len(rows or ())) for _, rows in blocks) <= 5:
+            return [blocks]
+        return [[(t, rows and rows[i : i + 4])] for t, rows in blocks for i in range(0, max(1, len(rows or ())), 4)]
+
+    def render(self, f: Frame, t: float) -> None:
+        pages, y = self.pages(), 0
+        for title, rows in pages[int(t // self.seconds) % len(pages)] if pages else []:
+            heading(f, y, title, BLUE)
+            y += 7
+            if not rows:
+                f.text_center(y, TEXT[self.settings.lang]["nodata"], AMBER)
+                y += 7
+                continue
+            for label, d in rows:
+                self._row(f, y, label, d)
+                y += 6
+            y += 1
+
+    def _row(self, f: Frame, y: int, label: str, d: dict[str, Any]) -> None:
+        tr, health, color = TEXT[self.settings.lang], disk_health(d), disk_color(d)
+        text = "--" if health is None else f"{health}%"
+        if d.get("ok") is False:
+            text = tr["gone"] if d.get("gone") else tr["failed"]
+        elif measure(label, "tiny") + measure(text, "tiny") > 25:
+            text = text.rstrip("%")
+        f.text(0, y, label, GREY)
+        f.text_right(26, y, text, WHITE if color == GREEN else color)
+        f.rect(29, y + 1, 3, 3, color)
 
 
 @register
