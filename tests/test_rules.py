@@ -73,5 +73,14 @@ class PingRules(unittest.TestCase):
             self.assertIsNone(homelab.ping_anomaly(h))
 
 
+class Texts(unittest.TestCase):
+    def test_every_text_fits_the_panel(self):
+        texts = [t for lang in homelab.TEXT.values() for t in lang.values()] + list(homelab.CONDITIONS_PT.values())
+        for text in texts:
+            self.assertLessEqual(homelab.heading_width(text), 32, text)
+        for text in homelab.CONDITIONS_PT.values():  # drawn by DeskDot, without the narrow I
+            self.assertLessEqual(homelab.measure(text, "tiny"), 32, text)
+
+
 if __name__ == "__main__":
     unittest.main()

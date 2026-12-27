@@ -46,7 +46,7 @@ UNUSUAL = {"cpu": 40, "ram": 25, "temp": 15}  # this far above normal is unusual
 
 TEXT = {
     "en": {
-        "services": "SERVER", "ok": "ALL OK", "down": "DOWN", "many": "DOWN", "idle": "IDLE", "key": "SET KEY", "badkey": "BAD KEY", "downloads": "DOWNLOAD", "watching": "WATCHING", "net": "INTERNET",
+        "services": "SERVER", "ok": "ALL OK", "down": "DOWN", "many": "DOWN", "idle": "IDLE", "key": "SET KEY", "badkey": "BAD KEY", "downloads": "TORRENT", "watching": "WATCHING", "net": "INTERNET",
         "nodata": "NO DATA", "setup": "SET URL", "disk": "DSK", "warn": "CHECK", "missing": "NOT FND",
     },
     "pt": {
@@ -62,8 +62,27 @@ DAYS = {
 CONDITIONS_PT = {
     "CLEAR": "LIMPO", "FAIR": "LIMPO", "PARTLY": "PARCIAL", "CLOUDY": "NUBLADO", "FOG": "NEBLINA",
     "DRIZZLE": "GAROA", "ICY": "GELO", "RAIN": "CHUVA", "HEAVY": "FORTE", "SNOW": "NEVE",
-    "SHOWER": "PANCADA", "STORM": "TEMPORAL",
+    "SHOWER": "PANCADA", "STORM": "RAIOS",
 }  # fmt: skip
+
+
+def heading_width(text: str) -> int:
+    return measure(text, "tiny") - 2 * text.count("I")
+
+
+def heading(f: Frame, y: int, text: str, color: tuple[int, int, int]) -> None:
+    """Centred tiny text; when it would touch the edges, every I becomes a single column."""
+    if measure(text, "tiny") <= 31:
+        f.text_center(y, text, color)
+        return
+    x = (32 - heading_width(text)) // 2
+    for c in text:
+        if c == "I":
+            f.vline(x, y, 5, color)
+            x += 2
+        else:
+            f.text(x, y, c, color)
+            x += measure(c, "tiny") + 1
 
 
 def plain(text: str) -> str:
@@ -393,7 +412,7 @@ class HomelabStatus(KumaApp):
 
     def render(self, f: Frame, t: float) -> None:
         ms, tr = self.monitors(), self.tr
-        f.text_center(1, tr["services"], BLUE)
+        heading(f, 1, tr["services"], BLUE)
         if not ms:
             f.text_center(14, tr["nodata"] if self.settings.url else tr["setup"], AMBER)
             return
@@ -429,7 +448,7 @@ class HomelabInternet(KumaApp):
 
     def render(self, f: Frame, t: float) -> None:
         ms, tr = self.monitors(), self.tr
-        f.text_center(1, tr["net"], BLUE)
+        heading(f, 1, tr["net"], BLUE)
         if ms is None:
             f.text_center(14, tr["nodata"] if self.settings.url else tr["setup"], AMBER)
             return
@@ -630,7 +649,7 @@ class HomelabAnomaly(KumaApp, HostApp):
             label = {"disk": tr["disk"], "temp": "TEMP"}.get(a["key"], a["key"].upper())
             name, full = f"{a['host']} {label}", 100.0
             text = f"{v:.0f}" + ("°C" if a["key"] == "temp" else "%")
-        f.text_center(9, name, WHITE)
+        heading(f, 9, name, WHITE)
         f.text_center(16, text, color, font="small" if measure(text, "small") <= 32 else "tiny")
         f.bar(1, 26, 30, 2, v / full, color, track=TRACK)
         if a["normal"] is not None:  # where it usually is
@@ -707,7 +726,7 @@ class KeyedApp(App):
 
     def render(self, f: Frame, t: float) -> None:
         tr, v = TEXT[self.settings.lang], self._value()
-        f.text_center(1, tr[self.heading], BLUE)
+        heading(f, 1, tr[self.heading], BLUE)
         if v is None or v["state"] != "ok":
             state = v["state"] if v else "nodata"
             f.text_center(14, tr[{"unset": "key", "auth": "badkey"}.get(state, "nodata")], AMBER)
