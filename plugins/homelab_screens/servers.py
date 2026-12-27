@@ -122,11 +122,14 @@ class HomelabDisks(HostApp):
         text = "--" if health is None else f"{health}%"
         if d.get("ok") is False:
             text = self.tr["gone" if d.get("gone") else "failed"]
-        elif measure(label, "tiny") + measure(text, "tiny") > 25:
+        room = 25 - measure(label, "tiny")
+        if measure(text, "tiny") > room:
             text = text.rstrip("%")
+        fits = measure(text, "tiny") <= room  # else the square makes room for the text
         f.text(0, y, label, GREY)
-        f.text_right(26, y, text, WHITE if color == GREEN else color)
-        f.rect(29, y + 1, 3, 3, color)
+        f.text_right(26 if fits else 31, y, text, WHITE if color == GREEN else color)
+        if fits:
+            f.rect(29, y + 1, 3, 3, color)
 
 
 class BackupsSettings(HomelabSettings):

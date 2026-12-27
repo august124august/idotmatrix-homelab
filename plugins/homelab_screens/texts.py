@@ -8,7 +8,7 @@ TEXT = {
     "en": {
         "services": "SERVER", "net": "INTERNET", "downloads": "TORRENT", "watching": "WATCHING", "library": "NEW",
         "backups": "BACKUP", "adguard": "ADGUARD", "disk": "DSK",
-        "ok": "ALL OK", "warn": "CHECK", "down": "DOWN", "many": "DOWN", "failed": "FAIL", "gone": "GONE",
+        "ok": "ALL OK", "warn": "CHECK", "down": "DOWN", "many": "DOWN", "failed": "FAIL", "gone": "LOST",
         "never": "NONE", "idle": "IDLE", "nothing": "NOTHING", "movie": "MOVIE", "episodes": "{} EP", "ago": "{} AGO",
         "nodata": "NO DATA", "setup": "SET URL", "missing": "NOT FND", "key": "SET KEY", "badkey": "BAD KEY",
         "badlogin": "LOGIN X",

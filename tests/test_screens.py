@@ -1,11 +1,13 @@
 """Every screen in every state, against made-up servers. See scenes.py."""
 
+import itertools
 import unittest
 from unittest.mock import patch
 
 import numpy as np
 from PIL import Image
 
+import plugin
 from deskdot.engine.app import REGISTRY
 from scenes import (
     ADS,
@@ -19,6 +21,7 @@ from scenes import (
     GUARD,
     JELLY,
     KUMA,
+    LANGUAGES,
     LATE,
     MOVIE,
     NEWS,
@@ -31,6 +34,7 @@ from scenes import (
     UP,
     WORSE_DISKS,
     Screen,
+    disk,
     draw,
     failing,
     jellyfin,
@@ -60,6 +64,18 @@ class Pictures(unittest.TestCase):
         ours = {i for i in REGISTRY if i.startswith("homelab_")}
         self.assertEqual({app for _, app, _ in SCENES.values()}, ours)
         self.assertEqual(len(ours), 13)
+
+    def test_disk_names_do_not_touch_the_values(self):
+        states = [{}, {"life": 100}, {"life": 9}, {"ok": None}, {"ok": False}, {"ok": False, "gone": True}]
+        for lang, state, hds, ssds in itertools.product(LANGUAGES, states, range(3), range(3)):
+            disks = [disk("HD", **state)] * hds + [disk("SSD", **state)] * ssds
+            px = Screen("homelab_disks", files={"a": [{"disks": disks}]}, path="a", lang=lang).draw().px
+            for i in range(len(disks)):
+                row = px[7 + 6 * i : 12 + 6 * i]
+                name = (row == plugin.draw.GREY).all(2).any(0)
+                value = row.any(2).any(0) & ~name
+                gap = value.nonzero()[0].min() - name.nonzero()[0].max() - 1
+                self.assertGreaterEqual(gap, 2, (lang, state, hds, ssds, i))
 
 
 class Playlist(unittest.TestCase):

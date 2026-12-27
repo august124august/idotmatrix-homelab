@@ -178,6 +178,7 @@ UNUSUAL = {**CALM, "a": lately(cpu=60, ram=85)}
 DISKS = {"a": [load(disks=[disk("SSD", life=97), disk(bad=6)])], "b": [load(disks=[disk("SSD", life=88)])]}
 MANY_DISKS = {"a": [load(disks=[disk(bad=i) for i in range(6)])], "b": [load(disks=[disk("SSD", life=88)])]}
 BROKEN_DISKS = {"a": [load(disks=[disk(ok=False), disk("SSD", ok=None), {"type": "HD", "ok": False, "gone": True}])]}
+TWIN_DISKS = {"a": [load(disks=[disk(), disk(ok=False), disk("SSD", life=100), disk("SSD", ok=False)])]}
 BACKUPS = {"a": [load(backup=NOW - 3 * DAY)], "b": [load(backup=NOW - 5 * 3600)]}
 LATE = {"a": [load(backup=NOW - 12 * DAY)], "b": [load(backup=None)]}
 WORSE_DISKS = {"a": [load(disks=[disk(bad=7, new=1), disk("SSD", life=9)])]}
@@ -222,6 +223,7 @@ SCENES = {
     "disks, page 2": (5, "homelab_disks", dict(files=MANY_DISKS, **TWO)),
     "disks, page 3": (10, "homelab_disks", dict(files=MANY_DISKS, **TWO)),
     "disks, failing": (0, "homelab_disks", dict(files=BROKEN_DISKS, title="NAS", **ONE)),
+    "disks, two of each": (0, "homelab_disks", dict(files=TWIN_DISKS, title="NAS", **ONE)),
     "disks, new defects": (0, "homelab_disks", dict(files=WORSE_DISKS, title="NAS", **ONE)),
     "disks, not sent": (0, "homelab_disks", dict(files=BUSY, **TWO)),
     "disks, no file": (0, "homelab_disks", ONE),
