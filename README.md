@@ -6,7 +6,7 @@ Your homelab status on a 32x32 iDotMatrix Bluetooth panel. A plugin for [DeskDot
 
 ![Photo of the panel showing services, clock, two hosts and weather](docs/panel.jpg)
 
-![Clock, status, internet, two hosts, one host, weather, downloads, watching, slow internet, hot server, one service down, two services down](docs/screens.png)
+![Clock, status, internet with speed test, two hosts, one host, disks, weather, downloads, watching, slow internet, hot server, disks with new defects, one service down, two services down](docs/screens.png)
 
 | Screen | Shows |
 | --- | --- |
@@ -38,9 +38,10 @@ Close the phone app: DeskDot has to hold the panel's connection.
 ## Install
 
 1. Install DeskDot by following [its own instructions](https://github.com/shivpatel2468/idotmatrix#readme).
-2. Download [`homelab.py`](https://github.com/izkprt/idotmatrix-homelab/releases/latest/download/homelab.py) and copy it into DeskDot's `plugins/` folder and restart it.
+2. Download [`homelab.py`](https://github.com/izkprt/idotmatrix-homelab/releases/latest/download/homelab.py), copy it into
+   DeskDot's `plugins/` folder and restart DeskDot.
 3. In the DeskDot studio, open **Homelab Status**, **Homelab Internet** and **Homelab Clock** and set the Uptime Kuma address
-   (`http://kuma.local:3001`) and the status page slug (the part after `/status/`).
+   (`http://kuma.local:3001`), the status page slug (the part after `/status/`) and the language.
 4. Add the screens to the playlist and press play.
 
 A new monitor shows up on its own once you add it to that status page in Uptime Kuma. There is room for 48 dots; above
